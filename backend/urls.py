@@ -3,7 +3,7 @@ from pathlib import Path
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, JsonResponse
 from django.urls import include, path, re_path
 
 from core import health
@@ -15,10 +15,8 @@ admin.site.index_title = 'Orders, Harvest & Store Settings'
 
 
 def serve_spa(request, path_tail=''):
-    """Serve built React index.html or static asset from frontend/dist when co-hosted on one origin."""
+    """Serve the co-hosted storefront or identify the standalone API."""
     dist_dir: Path = settings.FRONTEND_DIST_DIR
-    if not dist_dir.exists():
-        raise Http404('Frontend build not found. Run npm run build in frontend/.')
     if path_tail:
         candidate = (dist_dir / path_tail).resolve()
         if str(candidate).startswith(str(dist_dir.resolve())) and candidate.is_file():
@@ -26,7 +24,14 @@ def serve_spa(request, path_tail=''):
     index_file = dist_dir / 'index.html'
     if index_file.is_file():
         return FileResponse(index_file.open('rb'), content_type='text/html; charset=utf-8')
-    raise Http404('Frontend index.html not found.')
+    if not path_tail:
+        return JsonResponse({
+            'service': 'Get Mango API',
+            'status': 'ok',
+            'storefront': settings.PUBLIC_SITE_URL or 'https://getmangoo.vercel.app',
+            'health': '/api/v1/health/ready/',
+        })
+    raise Http404('Frontend is hosted separately.')
 
 
 urlpatterns = [
