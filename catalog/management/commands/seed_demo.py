@@ -1,22 +1,51 @@
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 
 from catalog.models import FAQItem, MangoVariety, Pack, ServiceablePincode, StoreSettings
 
 
 class Command(BaseCommand):
     help = (
-        'Seed repeatable SAMPLE demo catalog data for local development. '
-        'Refuses to run in production, never creates staff credentials, and never overwrites edited records.'
+        'Seed local demo data or publish sample varieties and packs for a paused storefront.'
     )
 
-    def handle(self, *args, **options):
-        if getattr(settings, 'IS_PRODUCTION', False):
-            raise CommandError(
-                'Refusing to seed sample catalog data when DJANGO_ENV=production. '
-                'Add real farm varieties, prices, stock, and PIN codes via Django Admin.'
-            )
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--public-preview',
+            action='store_true',
+            help='Publish sample varieties and packs without enabling orders or adding sample delivery areas.',
+        )
 
+    @transaction.atomic
+    def handle(self, *args, **options):
+        public_preview = options['public_preview']
+        if public_preview:
+            store, _ = StoreSettings.objects.select_for_update().get_or_create(pk=1)
+            if store.ordering_open:
+                raise CommandError('The public preview requires ordering to be paused.')
+            if MangoVariety.objects.filter(is_archived=False, is_sample=False).exists():
+                raise CommandError('The public catalog already has real varieties.')
+        elif settings.IS_PRODUCTION:
+            raise CommandError(
+                'Local demo seeding is disabled in production. Use --public-preview for a paused storefront.'
+            )
+        else:
+            self._seed_local_settings()
+
+        created_v, created_p = self._seed_varieties(public_preview=public_preview)
+        if public_preview:
+            StoreSettings.objects.filter(pk=1, show_sample_notice=False).update(
+                show_sample_notice=True,
+                sample_notice_text='Sample catalog preview. Photos, prices, and stock counts are illustrative.',
+            )
+            self.stdout.write(self.style.SUCCESS(
+                f'Public preview ready. Created {created_v} sample varieties and {created_p} sample packs.'
+            ))
+        else:
+            self._seed_local_service_info(created_v, created_p)
+
+    def _seed_local_settings(self):
         store, created = StoreSettings.objects.get_or_create(
             pk=1,
             defaults={
@@ -56,6 +85,7 @@ class Command(BaseCommand):
         else:
             self.stdout.write('StoreSettings already exists — left untouched.')
 
+    def _seed_varieties(self, *, public_preview):
         varieties = [
             {
                 'slug': 'banganapalli',
@@ -120,10 +150,14 @@ class Command(BaseCommand):
         created_p = 0
         for vdata in varieties:
             packs_data = vdata.pop('packs')
+            if public_preview:
+                vdata['description'] = 'A sample listing with illustrative photos, pack sizes, and prices.'
             variety, v_created = MangoVariety.objects.get_or_create(
                 slug=vdata['slug'],
                 defaults={**vdata, 'is_sample': True, 'is_available': True, 'is_archived': False},
             )
+            if public_preview and (not variety.is_sample or variety.is_archived):
+                continue
             if v_created:
                 created_v += 1
             for pdata in packs_data:
@@ -134,6 +168,9 @@ class Command(BaseCommand):
                 if p_created:
                     created_p += 1
 
+        return created_v, created_p
+
+    def _seed_local_service_info(self, created_v, created_p):
         pincodes = [
             {'pincode': '500001', 'area_name': 'Abids (Sample)', 'city': 'Hyderabad', 'state': 'Telangana', 'delivery_fee_paise': 5000, 'estimated_delivery': 'Sample estimate — confirm on call'},
             {'pincode': '520001', 'area_name': 'Governorpet (Sample)', 'city': 'Vijayawada', 'state': 'Andhra Pradesh', 'delivery_fee_paise': 4000, 'estimated_delivery': 'Sample estimate — confirm on call'},
