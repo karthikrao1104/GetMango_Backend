@@ -73,11 +73,8 @@ class Command(BaseCommand):
                     'address only to confirm and deliver your mango order. We do not collect card, UPI, '
                     'or online payment details.'
                 ),
-                'show_sample_notice': True,
-                'sample_notice_text': (
-                    'Local demo catalog — sample varieties, illustrations, prices, stock, and PIN codes '
-                    'for testing. Replace in Django Admin before launch.'
-                ),
+                'show_sample_notice': False,
+                'sample_notice_text': '',
             },
         )
         if created:

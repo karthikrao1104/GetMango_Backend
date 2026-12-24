@@ -169,46 +169,37 @@ class AddressSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at']
 
     def validate_recipient_name(self, value):
-        cleaned = (value or '').strip()
-        if len(cleaned) < 2:
-            raise serializers.ValidationError('Enter the recipient name.')
-        return cleaned
+        return (value or '').strip()
 
     def validate_phone(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            return ''
         try:
-            return normalize_indian_mobile(value)
+            return normalize_indian_mobile(cleaned)
         except DjangoValidationError as exc:
             raise serializers.ValidationError(exc.messages[0])
 
     def validate_pincode(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            return ''
         try:
-            return normalize_pincode(value)
+            return normalize_pincode(cleaned)
         except DjangoValidationError as exc:
             raise serializers.ValidationError(exc.messages[0])
 
     def validate_address_line1(self, value):
-        cleaned = (value or '').strip()
-        if len(cleaned) < 4:
-            raise serializers.ValidationError('Enter the house number, flat, or street address.')
-        return cleaned
+        return (value or '').strip()
 
     def validate_locality(self, value):
-        cleaned = (value or '').strip()
-        if len(cleaned) < 2:
-            raise serializers.ValidationError('Enter the village, area, or locality.')
-        return cleaned
+        return (value or '').strip()
 
     def validate_city(self, value):
-        cleaned = (value or '').strip()
-        if len(cleaned) < 2:
-            raise serializers.ValidationError('Enter the city or district.')
-        return cleaned
+        return (value or '').strip()
 
     def validate_state(self, value):
-        cleaned = (value or '').strip()
-        if len(cleaned) < 2:
-            raise serializers.ValidationError('Enter the state.')
-        return cleaned
+        return (value or '').strip()
 
     def _save_with_default(self, user, instance, validated_data):
         make_default = validated_data.get('is_default', False)

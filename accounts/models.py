@@ -205,14 +205,14 @@ class Address(models.Model):
         related_name='addresses',
     )
     label = models.CharField(max_length=60, blank=True, help_text='Optional nickname such as Home or Parents.')
-    recipient_name = models.CharField(max_length=150)
-    phone = models.CharField(max_length=20, validators=[validate_indian_mobile])
-    address_line1 = models.CharField('house / flat / street', max_length=255)
-    locality = models.CharField('village / locality', max_length=150)
+    recipient_name = models.CharField(max_length=150, blank=True)
+    phone = models.CharField(max_length=20, blank=True, validators=[validate_indian_mobile])
+    address_line1 = models.CharField('house / flat / street', max_length=255, blank=True)
+    locality = models.CharField('village / locality', max_length=150, blank=True)
     landmark = models.CharField(max_length=150, blank=True)
-    city = models.CharField('city / district', max_length=120)
-    state = models.CharField(max_length=120)
-    pincode = models.CharField('PIN code', max_length=6, validators=[validate_pincode])
+    city = models.CharField('city / district', max_length=120, blank=True)
+    state = models.CharField(max_length=120, blank=True)
+    pincode = models.CharField('PIN code', max_length=6, blank=True, validators=[validate_pincode])
     delivery_note = models.CharField(max_length=300, blank=True)
     is_default = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -246,8 +246,8 @@ class Address(models.Model):
         self.city = (self.city or '').strip()
         self.state = (self.state or '').strip()
         self.delivery_note = (self.delivery_note or '').strip()
-        self.phone = normalize_indian_mobile(self.phone)
-        self.pincode = normalize_pincode(self.pincode)
+        self.phone = normalize_indian_mobile(self.phone) if self.phone else ''
+        self.pincode = normalize_pincode(self.pincode) if self.pincode else ''
 
     def save(self, *args, **kwargs):
         if self.phone:

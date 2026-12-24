@@ -379,3 +379,79 @@ class ManageConsoleAPITests(TestCase):
         a_client.post('/admin/toggle-ordering/', {'ordering_open': 'true'}, HTTP_X_CSRFTOKEN=a_csrf)
         fresh.refresh_from_db()
         self.assertTrue(fresh.ordering_open)
+
+    def test_create_variety_with_initial_packs_atomically(self):
+        import json
+
+        client, csrf = _csrf_client()
+        client.force_login(self.admin)
+
+        # Duplicate SKU rolls back the entire variety creation
+        bad_res = client.post(
+            '/api/v1/manage/catalog/varieties/',
+            data={
+                'name': 'Alphonso Rollback',
+                'packs': json.dumps([
+                    {
+                        'sku': 'ALP-2KG',
+                        'label': '2 kg box',
+                        'weight_grams': 2000,
+                        'price_inr': '450',
+                        'available_stock': 10,
+                    },
+                    {
+                        'sku': 'ALP-2KG',
+                        'label': '5 kg box',
+                        'weight_grams': 5000,
+                        'price_inr': '950',
+                        'available_stock': 5,
+                    },
+                ]),
+            },
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(bad_res.status_code, 400)
+        self.assertFalse(MangoVariety.objects.filter(name='Alphonso Rollback').exists())
+
+        # Valid variety + 2 packs creates everything atomically and serves it publicly
+        ok_res = client.post(
+            '/api/v1/manage/catalog/varieties/',
+            data={
+                'name': 'Alphonso',
+                'season': 'April – June',
+                'tagline': 'Rich golden flesh',
+                'description': 'Classic farm-grown Alphonso mangoes.',
+                'tasting_notes': 'Sweet, aromatic, smooth',
+                'ripening_notes': 'Keep in a dry ventilated place.',
+                'is_available': 'true',
+                'packs': json.dumps([
+                    {
+                        'sku': 'ALP-2KG',
+                        'label': '2 kg box',
+                        'weight_grams': 2000,
+                        'price_inr': '450',
+                        'available_stock': 12,
+                        'max_per_order': 8,
+                    },
+                    {
+                        'sku': 'ALP-5KG',
+                        'label': '5 kg box',
+                        'weight_grams': 5000,
+                        'price_inr': '1050.50',
+                        'available_stock': 6,
+                    },
+                ]),
+            },
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(ok_res.status_code, 201)
+        data = ok_res.json()
+        self.assertEqual(len(data['packs']), 2)
+        self.assertEqual(data['packs'][0]['sku'], 'ALP-2KG')
+        self.assertEqual(data['packs'][1]['price_paise'], 105050)
+        self.assertEqual(data['tasting_notes'], 'Sweet, aromatic, smooth')
+
+        public = client.get('/api/v1/catalog/varieties/alphonso/')
+        self.assertEqual(public.status_code, 200)
+        self.assertTrue(public.json()['in_stock'])
+        self.assertEqual(public.json()['total_available_packs'], 18)

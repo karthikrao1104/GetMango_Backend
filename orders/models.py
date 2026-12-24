@@ -53,16 +53,16 @@ class Order(models.Model):
     idempotency_key = models.CharField(max_length=128, db_index=True)
     request_fingerprint = models.CharField(max_length=64, editable=False)
 
-    # Buyer & delivery snapshot (survives address and profile edits)
-    recipient_name = models.CharField(max_length=150)
-    phone = models.CharField(max_length=20)
-    customer_email = models.EmailField(max_length=254)
-    address_line1 = models.CharField('house / flat / street', max_length=255)
-    locality = models.CharField('village / locality', max_length=150)
+    # Buyer & delivery snapshot (survives address and profile edits; optional for sample testing)
+    recipient_name = models.CharField(max_length=150, blank=True)
+    phone = models.CharField(max_length=20, blank=True)
+    customer_email = models.EmailField(max_length=254, blank=True)
+    address_line1 = models.CharField('house / flat / street', max_length=255, blank=True)
+    locality = models.CharField('village / locality', max_length=150, blank=True)
     landmark = models.CharField(max_length=150, blank=True)
-    city = models.CharField('city / district', max_length=120)
-    state = models.CharField(max_length=120)
-    pincode = models.CharField('PIN code', max_length=6, db_index=True)
+    city = models.CharField('city / district', max_length=120, blank=True)
+    state = models.CharField(max_length=120, blank=True)
+    pincode = models.CharField('PIN code', max_length=6, db_index=True, blank=True)
     delivery_note = models.CharField(max_length=300, blank=True)
 
     # Totals in integer paise (exact end-to-end)
@@ -199,7 +199,13 @@ class Order(models.Model):
         parts = [self.address_line1, self.locality]
         if self.landmark:
             parts.append(f'Near {self.landmark}')
-        parts.append(f'{self.city}, {self.state} - {self.pincode}')
+        city_state = ', '.join(p for p in (self.city, self.state) if p)
+        if city_state and self.pincode:
+            parts.append(f'{city_state} - {self.pincode}')
+        elif city_state:
+            parts.append(city_state)
+        elif self.pincode:
+            parts.append(self.pincode)
         return ', '.join(p for p in parts if p)
 
 

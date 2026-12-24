@@ -160,7 +160,7 @@ class QuoteLineInputSerializer(serializers.Serializer):
 
 
 class QuoteRequestSerializer(serializers.Serializer):
-    pincode = serializers.CharField(max_length=10)
+    pincode = serializers.CharField(max_length=10, required=False, allow_blank=True, default='')
     items = QuoteLineInputSerializer(many=True, allow_empty=False)
 
 
@@ -168,5 +168,5 @@ class CheckoutPlaceSerializer(serializers.Serializer):
     idempotency_key = serializers.CharField(max_length=128)
     quote_token = serializers.CharField(required=False, allow_blank=True, default='')
     items = QuoteLineInputSerializer(many=True, allow_empty=False)
-    delivery = serializers.DictField()
+    delivery = serializers.DictField(required=False, default=dict)
     clear_from_cart = serializers.BooleanField(required=False, default=True)

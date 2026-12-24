@@ -84,43 +84,31 @@ def combine_pack_items(items: list[dict]) -> dict[int, int]:
     return combined
 
 
-def normalize_delivery_snapshot(delivery: dict) -> dict:
+def normalize_delivery_snapshot(delivery: dict | None) -> dict:
+    delivery = delivery if isinstance(delivery, dict) else {}
     errors = {}
     recipient_name = (delivery.get('recipient_name') or '').strip()
-    if len(recipient_name) < 2:
-        errors['recipient_name'] = 'Enter the recipient name.'
-
-    raw_phone = delivery.get('phone') or ''
+    raw_phone = (delivery.get('phone') or '').strip()
     phone = ''
-    try:
-        phone = normalize_indian_mobile(raw_phone)
-    except DjangoValidationError as exc:
-        errors['phone'] = exc.messages[0]
+    if raw_phone:
+        try:
+            phone = normalize_indian_mobile(raw_phone)
+        except DjangoValidationError as exc:
+            errors['phone'] = exc.messages[0]
 
     address_line1 = (delivery.get('address_line1') or '').strip()
-    if len(address_line1) < 4:
-        errors['address_line1'] = 'Enter the house number, flat, or street address.'
-
     locality = (delivery.get('locality') or '').strip()
-    if len(locality) < 2:
-        errors['locality'] = 'Enter the village, area, or locality.'
-
     landmark = (delivery.get('landmark') or '').strip()
-
     city = (delivery.get('city') or '').strip()
-    if len(city) < 2:
-        errors['city'] = 'Enter the city or district.'
-
     state = (delivery.get('state') or '').strip()
-    if len(state) < 2:
-        errors['state'] = 'Enter the state.'
 
-    raw_pincode = delivery.get('pincode') or ''
+    raw_pincode = (delivery.get('pincode') or '').strip()
     pincode = ''
-    try:
-        pincode = normalize_pincode(raw_pincode)
-    except DjangoValidationError as exc:
-        errors['pincode'] = exc.messages[0]
+    if raw_pincode:
+        try:
+            pincode = normalize_pincode(raw_pincode)
+        except DjangoValidationError as exc:
+            errors['pincode'] = exc.messages[0]
 
     delivery_note = (delivery.get('delivery_note') or '').strip()
     if len(delivery_note) > 300:
@@ -211,7 +199,7 @@ def verify_quote_token(token: str) -> dict:
         ) from exc
 
 
-def compute_quote(*, items: list[dict], pincode: str, lock_rows: bool = False) -> dict:
+def compute_quote(*, items: list[dict], pincode: str = '', lock_rows: bool = False) -> dict:
     """Authoritative server-side quote from current database records."""
     store = StoreSettings.get_solo()
     if not store.ordering_open:
@@ -223,24 +211,28 @@ def compute_quote(*, items: list[dict], pincode: str, lock_rows: bool = False) -
         )
 
     combined = combine_pack_items(items)
-    try:
-        normalized_pin = normalize_pincode(pincode)
-    except DjangoValidationError as exc:
-        raise OrderServiceError(
-            exc.messages[0],
-            code='invalid_pincode',
-            status_code=400,
-            extra={'fields': {'pincode': exc.messages[0]}},
-        ) from exc
+    raw_pin = (pincode or '').strip()
+    normalized_pin = ''
+    pin_record = None
+    if raw_pin:
+        try:
+            normalized_pin = normalize_pincode(raw_pin)
+        except DjangoValidationError as exc:
+            raise OrderServiceError(
+                exc.messages[0],
+                code='invalid_pincode',
+                status_code=400,
+                extra={'fields': {'pincode': exc.messages[0]}},
+            ) from exc
 
-    pin_record = ServiceablePincode.objects.filter(pincode=normalized_pin, is_active=True).first()
-    if not pin_record:
-        raise OrderServiceError(
-            f'We do not currently deliver to PIN code {normalized_pin}.',
-            code='unserviceable_pincode',
-            status_code=400,
-            extra={'fields': {'pincode': f'We do not currently deliver to PIN code {normalized_pin}.'}},
-        )
+        pin_record = ServiceablePincode.objects.filter(pincode=normalized_pin, is_active=True).first()
+        if not pin_record:
+            raise OrderServiceError(
+                f'We do not currently deliver to PIN code {normalized_pin}.',
+                code='unserviceable_pincode',
+                status_code=400,
+                extra={'fields': {'pincode': f'We do not currently deliver to PIN code {normalized_pin}.'}},
+            )
 
     pack_ids = sorted(combined.keys())
     packs_qs = Pack.objects.select_related('variety').filter(id__in=pack_ids).order_by('id')
@@ -306,18 +298,22 @@ def compute_quote(*, items: list[dict], pincode: str, lock_rows: bool = False) -
             'available_stock': pack.available_stock,
         })
 
-    delivery_fee_paise = pin_record.delivery_fee_paise
+    delivery_fee_paise = pin_record.delivery_fee_paise if pin_record else 0
     estimated_total_paise = subtotal_paise + delivery_fee_paise
 
     quote = {
         'ordering_open': True,
-        'pincode': pin_record.pincode,
+        'pincode': pin_record.pincode if pin_record else '',
         'service_area': {
-            'pincode': pin_record.pincode,
-            'area_name': pin_record.area_name,
-            'city': pin_record.city,
-            'state': pin_record.state,
-            'estimated_delivery': pin_record.estimated_delivery or store.default_delivery_estimate,
+            'pincode': pin_record.pincode if pin_record else '',
+            'area_name': pin_record.area_name if pin_record else '',
+            'city': pin_record.city if pin_record else '',
+            'state': pin_record.state if pin_record else '',
+            'estimated_delivery': (
+                pin_record.estimated_delivery or store.default_delivery_estimate
+                if pin_record
+                else store.default_delivery_estimate
+            ),
         },
         'items': lines,
         'total_boxes': total_boxes,

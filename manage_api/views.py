@@ -1,3 +1,5 @@
+import json
+
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404
@@ -318,6 +320,42 @@ class ManageCatalogOverviewView(APIView):
         })
 
 
+def _parse_pack_payload(data: dict) -> tuple[dict | None, str | None]:
+    """Validate pack creation fields shared by standalone pack and variety+pack creation."""
+    sku = (data.get('sku') or '').strip().upper()
+    label = (data.get('label') or '').strip()
+    if not sku or not label:
+        return None, 'SKU and pack label are required.'
+    if len(sku) > 64 or len(label) > 80:
+        return None, 'Use up to 64 characters for the SKU and 80 for the label.'
+    try:
+        weight_grams = int(data.get('weight_grams') or 0)
+        price_paise = rupees_to_paise(data.get('price_inr') or 0)
+        available_stock = int(data.get('available_stock') or 0)
+        max_raw = data.get('max_per_order')
+        max_per_order = int(max_raw) if max_raw not in (None, '') else None
+    except Exception:
+        return None, 'Enter valid numeric weight, price, and stock.'
+    if weight_grams <= 0 or price_paise <= 0 or available_stock < 0:
+        return None, 'Weight and price must be positive; stock cannot be negative.'
+    if max_per_order is not None and max_per_order <= 0:
+        return None, 'Max per order must be positive or blank.'
+
+    raw_active = data.get('is_active', True)
+    is_active = raw_active if isinstance(raw_active, bool) else str(raw_active).lower() in ('true', '1', 'yes', 'on')
+
+    return {
+        'sku': sku,
+        'label': label,
+        'weight_grams': weight_grams,
+        'price_paise': price_paise,
+        'available_stock': available_stock,
+        'max_per_order': max_per_order,
+        'fruit_count_note': (data.get('fruit_count_note') or '').strip()[:120],
+        'is_active': is_active,
+    }, None
+
+
 @method_decorator(never_cache, name='dispatch')
 @method_decorator(csrf_protect, name='dispatch')
 class ManageVarietyCreateView(APIView):
@@ -329,26 +367,74 @@ class ManageVarietyCreateView(APIView):
         if len(name) < 2:
             return Response({'detail': 'Enter a variety name.'}, status=status.HTTP_400_BAD_REQUEST)
         raw_slug = (request.data.get('slug') or slugify(name)).strip()
+        if not raw_slug:
+            return Response({'detail': 'Enter a valid variety name or slug.'}, status=status.HTTP_400_BAD_REQUEST)
         if MangoVariety.objects.filter(slug=raw_slug).exists():
             return Response({'detail': f'Slug "{raw_slug}" already exists.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Parse optional initial packs (JSON string from FormData or list from JSON body)
+        raw_packs = request.data.get('packs')
+        parsed_packs = []
+        if raw_packs not in (None, ''):
+            if isinstance(raw_packs, str):
+                try:
+                    raw_packs_list = json.loads(raw_packs)
+                except ValueError:
+                    return Response({'detail': 'Packs data must be valid JSON.'}, status=status.HTTP_400_BAD_REQUEST)
+            else:
+                raw_packs_list = raw_packs
+            if not isinstance(raw_packs_list, list):
+                return Response({'detail': 'Packs must be a list.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            seen_skus = set()
+            for idx, entry in enumerate(raw_packs_list):
+                if not isinstance(entry, dict):
+                    return Response({'detail': f'Pack #{idx + 1} is invalid.'}, status=status.HTTP_400_BAD_REQUEST)
+                pack_fields, err = _parse_pack_payload(entry)
+                if err:
+                    return Response({'detail': f'Pack #{idx + 1}: {err}'}, status=status.HTTP_400_BAD_REQUEST)
+                if pack_fields['sku'] in seen_skus:
+                    return Response(
+                        {'detail': f'Duplicate SKU "{pack_fields["sku"]}" in your packs list.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if Pack.objects.filter(sku=pack_fields['sku']).exists():
+                    return Response(
+                        {'detail': f'SKU "{pack_fields["sku"]}" already exists.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                seen_skus.add(pack_fields['sku'])
+                pack_fields['display_order'] = idx + 1
+                parsed_packs.append(pack_fields)
 
         image = request.FILES.get('image')
         if image:
             validate_image_upload(image)
 
-        variety = MangoVariety.objects.create(
-            slug=raw_slug,
-            name=name,
-            tagline=(request.data.get('tagline') or '').strip(),
-            description=(request.data.get('description') or name).strip(),
-            tasting_notes=(request.data.get('tasting_notes') or '').strip(),
-            ripening_notes=(request.data.get('ripening_notes') or '').strip(),
-            season=(request.data.get('season') or '').strip(),
-            image=image,
-            image_alt=(request.data.get('image_alt') or f'{name} mangoes').strip(),
-            is_available=str(request.data.get('is_available', 'true')).lower() in ('true', '1', 'yes', 'on'),
-            is_sample=False,
-        )
+        try:
+            with transaction.atomic():
+                variety = MangoVariety.objects.create(
+                    slug=raw_slug,
+                    name=name,
+                    tagline=(request.data.get('tagline') or '').strip(),
+                    description=(request.data.get('description') or name).strip(),
+                    tasting_notes=(request.data.get('tasting_notes') or '').strip(),
+                    ripening_notes=(request.data.get('ripening_notes') or '').strip(),
+                    season=(request.data.get('season') or '').strip(),
+                    image=image,
+                    image_alt=(request.data.get('image_alt') or f'{name} mangoes').strip(),
+                    is_available=str(request.data.get('is_available', 'true')).lower() in ('true', '1', 'yes', 'on'),
+                    is_sample=False,
+                )
+                for pack_fields in parsed_packs:
+                    Pack.objects.create(variety=variety, is_sample=False, **pack_fields)
+        except IntegrityError:
+            return Response(
+                {'detail': 'Could not save variety and packs due to a duplicate slug or SKU.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        variety = MangoVariety.objects.prefetch_related('packs').get(pk=variety.pk)
         return Response(ManageVarietySerializer(variety).data, status=status.HTTP_201_CREATED)
 
 
@@ -384,37 +470,17 @@ class ManagePackCreateView(APIView):
     def post(self, request):
         variety_id = request.data.get('variety')
         variety = get_object_or_404(MangoVariety, pk=variety_id)
-        sku = (request.data.get('sku') or '').strip().upper()
-        label = (request.data.get('label') or '').strip()
-        if not sku or not label:
-            return Response({'detail': 'SKU and pack label are required.'}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            weight_grams = int(request.data.get('weight_grams') or 0)
-            price_paise = rupees_to_paise(request.data.get('price_inr') or 0)
-            available_stock = int(request.data.get('available_stock') or 0)
-            max_raw = request.data.get('max_per_order')
-            max_per_order = int(max_raw) if max_raw not in (None, '') else None
-        except Exception:
-            return Response({'detail': 'Enter valid numeric weight, price, and stock.'}, status=status.HTTP_400_BAD_REQUEST)
-        if weight_grams <= 0 or price_paise <= 0 or available_stock < 0:
-            return Response({'detail': 'Weight and price must be positive; stock cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
-        if max_per_order is not None and max_per_order <= 0:
-            return Response({'detail': 'Max per order must be positive or blank.'}, status=status.HTTP_400_BAD_REQUEST)
-        if len(sku) > 64 or len(label) > 80:
-            return Response({'detail': 'Use up to 64 characters for the SKU and 80 for the label.'}, status=status.HTTP_400_BAD_REQUEST)
+        pack_fields, err = _parse_pack_payload(request.data)
+        if err:
+            return Response({'detail': err}, status=status.HTTP_400_BAD_REQUEST)
 
+        sku = pack_fields.pop('sku')
         pack, created = Pack.objects.get_or_create(
             sku=sku,
             defaults={
                 'variety': variety,
-                'label': label,
-                'weight_grams': weight_grams,
-                'price_paise': price_paise,
-                'available_stock': available_stock,
-                'max_per_order': max_per_order,
-                'fruit_count_note': (request.data.get('fruit_count_note') or '').strip(),
-                'is_active': bool(request.data.get('is_active', True)),
                 'is_sample': False,
+                **pack_fields,
             },
         )
         if not created:
