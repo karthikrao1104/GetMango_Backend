@@ -1,0 +1,87 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<div class="gm-detail-wrap">
+  <div class="gm-detail-top">
+    <div>
+      <a href="{% url 'admin:index' %}" class="gm-back-link">← Back to Owner Desk</a>
+      <h2 class="gm-page-h2">Create manager account</h2>
+      <p class="gm-muted">
+        Only the owner (superuser) can create manager accounts. There is no public signup page for managers.
+      </p>
+    </div>
+  </div>
+
+  <div class="gm-detail-grid">
+    <section class="gm-panel">
+      <h3>New Manager Details</h3>
+      <p class="gm-muted gm-small" style="margin-bottom: 12px;">
+        Use a <strong>dedicated email address</strong> that is not already used by a customer account.
+        Once created, the manager signs in at <code>{{ login_path }}</code>.
+      </p>
+
+      {% if form.non_field_errors %}
+        <div class="gm-note-box" style="background:#fdf3f1;color:#8c2114;margin-bottom:12px;">
+          {{ form.non_field_errors }}
+        </div>
+      {% endif %}
+
+      <form method="post" class="gm-action-card" style="background:#fff;border:0;padding:0;margin:0;" novalidate>
+        {% csrf_token %}
+        {% for field in form %}
+          <div style="display:flex;flex-direction:column;gap:4px;">
+            <label for="{{ field.id_for_label }}" style="font-weight:600;font-size:14px;">{{ field.label }}</label>
+            {{ field }}
+            {% if field.help_text %}
+              <span class="gm-muted gm-small">{{ field.help_text }}</span>
+            {% endif %}
+            {% if field.errors %}
+              <span class="gm-small" style="color:#8c2114;font-weight:600;">{{ field.errors|join:" " }}</span>
+            {% endif %}
+          </div>
+        {% endfor %}
+        <button type="submit" class="gm-btn gm-btn-primary" style="margin-top:8px;">Create manager account</button>
+      </form>
+    </section>
+
+    <section class="gm-panel">
+      <h3>What Managers Can Do</h3>
+      <ul class="gm-timeline" style="margin-bottom:18px;">
+        <li><strong>Can view &amp; manage orders:</strong> open Orders to call, tap buyer phone links, log missed calls, schedule callbacks, confirm orders, pack, dispatch, deliver, cancel, and record COD cash.</li>
+        <li><strong>Can write internal notes:</strong> private remarks stay hidden from customers.</li>
+        <li><strong>Can update catalog stock:</strong> view varieties, packs, and serviceable PINs, and adjust stock/availability.</li>
+        <li><strong>Cannot:</strong> create other managers, edit owner/superuser accounts, change customer passwords, delete orders, or alter Store settings.</li>
+      </ul>
+
+      <h3>Existing Managers ({{ managers|length }})</h3>
+      {% if managers %}
+        <div class="gm-table-scroll">
+          <table class="gm-summary-table">
+            <thead>
+              <tr><th>Name</th><th>Email</th><th>Status</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              {% for m in managers %}
+                <tr>
+                  <td>{{ m.full_name }}</td>
+                  <td>{{ m.email }}</td>
+                  <td>
+                    {% if m.is_active %}
+                      <span class="gm-badge gm-status-confirmed">Active</span>
+                    {% else %}
+                      <span class="gm-badge gm-cod-cancelled">Disabled</span>
+                    {% endif %}
+                  </td>
+                  <td><a href="{% url 'admin:accounts_user_change' m.pk %}" class="gm-tel-link">Edit</a></td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="gm-muted gm-small">No manager accounts created yet.</p>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

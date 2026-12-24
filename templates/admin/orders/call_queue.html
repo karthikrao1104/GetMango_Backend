@@ -1,0 +1,113 @@
+{% extends "admin/base_site.html" %}
+{% load tz %}
+
+{% block content %}
+<div class="gm-queue-wrap">
+  <div class="gm-queue-header">
+    <div>
+      <a href="{% url 'admin:index' %}" class="gm-back-link">← Back to Dashboard</a>
+      <h2 class="gm-page-h2">{{ title }}</h2>
+      <p class="gm-muted">
+        {% if status_tab == 'AWAITING_CALL' %}
+          Oldest waiting orders appear first. Missed calls stay here until confirmed or cancelled.
+        {% else %}
+          Newest orders appear first. Tap any order to view full details, phone link, or update status.
+        {% endif %}
+      </p>
+    </div>
+    <a href="{% url 'admin:orders_order_changelist' %}" class="gm-btn gm-btn-secondary gm-btn-sm">Table view</a>
+  </div>
+
+  <div class="gm-tabs" role="navigation" aria-label="Order status tabs">
+    <a href="?status=AWAITING_CALL{% if search_q %}&q={{ search_q|urlencode }}{% endif %}" class="gm-tab {% if status_tab == 'AWAITING_CALL' %}active{% endif %}">
+      Awaiting call <span>{{ active_counts.awaiting_call }}</span>
+    </a>
+    <a href="?status=CONFIRMED{% if search_q %}&q={{ search_q|urlencode }}{% endif %}" class="gm-tab {% if status_tab == 'CONFIRMED' %}active{% endif %}">
+      Confirmed <span>{{ active_counts.confirmed }}</span>
+    </a>
+    <a href="?status=PACKED{% if search_q %}&q={{ search_q|urlencode }}{% endif %}" class="gm-tab {% if status_tab == 'PACKED' %}active{% endif %}">
+      Packed <span>{{ active_counts.packed }}</span>
+    </a>
+    <a href="?status=OUT_FOR_DELIVERY{% if search_q %}&q={{ search_q|urlencode }}{% endif %}" class="gm-tab {% if status_tab == 'OUT_FOR_DELIVERY' %}active{% endif %}">
+      Out for delivery <span>{{ active_counts.out_for_delivery }}</span>
+    </a>
+    <a href="?status=DELIVERED{% if search_q %}&q={{ search_q|urlencode }}{% endif %}" class="gm-tab {% if status_tab == 'DELIVERED' %}active{% endif %}">
+      Delivered <span>{{ active_counts.delivered }}</span>
+    </a>
+    <a href="?status=DELIVERY_FAILED{% if search_q %}&q={{ search_q|urlencode }}{% endif %}" class="gm-tab {% if status_tab == 'DELIVERY_FAILED' %}active{% endif %}">
+      Failed <span>{{ active_counts.failed }}</span>
+    </a>
+    <a href="?status=CANCELLED{% if search_q %}&q={{ search_q|urlencode }}{% endif %}" class="gm-tab {% if status_tab == 'CANCELLED' %}active{% endif %}">
+      Cancelled <span>{{ active_counts.cancelled }}</span>
+    </a>
+    <a href="?status=ALL{% if search_q %}&q={{ search_q|urlencode }}{% endif %}" class="gm-tab {% if status_tab == 'ALL' %}active{% endif %}">
+      All <span>{{ active_counts.all }}</span>
+    </a>
+  </div>
+
+  <div class="gm-kpi-row">
+    <div class="gm-kpi gm-kpi-warn">
+      <span class="gm-kpi-label">Pending COD</span>
+      <strong class="gm-kpi-val">{{ pending_cod_display }}</strong>
+    </div>
+    <div class="gm-kpi gm-kpi-ok">
+      <span class="gm-kpi-label">Collected COD</span>
+      <strong class="gm-kpi-val">{{ collected_cod_display }}</strong>
+    </div>
+  </div>
+
+  <form method="get" class="gm-queue-search">
+    <input type="hidden" name="status" value="{{ status_tab }}">
+    <input type="search" name="q" value="{{ search_q }}" placeholder="Search ref, phone, name, email, or PIN…" aria-label="Search orders">
+    <button type="submit" class="gm-btn gm-btn-secondary">Search</button>
+    {% if search_q %}
+      <a href="?status={{ status_tab }}" class="gm-btn gm-btn-link">Clear</a>
+    {% endif %}
+  </form>
+
+  {% if orders %}
+    <div class="gm-queue-list">
+      {% for order in orders %}
+        <article class="gm-queue-card">
+          <div class="gm-queue-card-top">
+            <div>
+              <a href="{% url 'admin:orders_order_change' order.pk %}" class="gm-order-ref">{{ order.reference }}</a>
+              <div class="gm-muted gm-small">{{ order.created_at|localtime|date:"d M Y, g:i A" }} IST</div>
+            </div>
+            <div class="gm-queue-amt">{{ order.agreed_total_display|default:order.estimated_total_display }}</div>
+          </div>
+          <div class="gm-badge-row" style="margin-bottom:8px;">
+            <span class="gm-badge gm-status-{{ order.status|lower }}">{{ order.get_status_display }}</span>
+            <span class="gm-badge gm-cod-{{ order.cod_status|lower }}">{{ order.get_cod_status_display }}</span>
+          </div>
+          <div class="gm-queue-buyer">
+            <strong>{{ order.recipient_name }}</strong>
+            <span>{{ order.city }} — {{ order.pincode }}</span>
+          </div>
+          <div class="gm-queue-items">
+            {{ order.total_boxes }} box{{ order.total_boxes|pluralize:"es" }} · {{ order.total_weight_display }} ·
+            {% for item in order.items.all %}{{ item.variety_name }} ({{ item.pack_label }}) × {{ item.quantity }}{% if not forloop.last %}, {% endif %}{% endfor %}
+          </div>
+          {% if order.call_attempts > 0 and order.status == 'AWAITING_CALL' %}
+            <div class="gm-callback-flag">
+              Attempted {{ order.call_attempts }} time{{ order.call_attempts|pluralize }}
+              {% if order.next_callback_at %} · Callback: {{ order.next_callback_at|localtime|date:"d M, g:i A" }} IST{% endif %}
+            </div>
+          {% elif order.next_callback_at and order.status == 'AWAITING_CALL' %}
+            <div class="gm-callback-flag">Callback scheduled: {{ order.next_callback_at|localtime|date:"d M, g:i A" }} IST</div>
+          {% endif %}
+          <div class="gm-queue-card-actions">
+            <a href="tel:{{ order.phone }}" class="gm-btn gm-btn-call">Call {{ order.phone }}</a>
+            <a href="{% url 'admin:orders_order_change' order.pk %}" class="gm-btn gm-btn-primary">Open &amp; update</a>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="gm-empty-card">
+      <strong>No orders in this view.</strong>
+      <p class="gm-muted">Try another status tab or clear your search filter.</p>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

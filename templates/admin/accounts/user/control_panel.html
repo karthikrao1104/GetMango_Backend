@@ -1,0 +1,114 @@
+{% extends "admin/base_site.html" %}
+{% load tz %}
+
+{% block content %}
+<div class="gm-queue-wrap">
+  <div class="gm-queue-header">
+    <div>
+      <a href="{% url 'admin:index' %}" class="gm-back-link">← Back to Dashboard</a>
+      <h2 class="gm-page-h2">Users &amp; Managers</h2>
+      <p class="gm-muted">Owner-only control panel for customer, manager, and owner accounts. Customer and manager emails can never collide.</p>
+    </div>
+    <div class="gm-owner-actions">
+      <a href="{% url 'admin:accounts_user_create_manager' %}" class="gm-btn gm-btn-primary">+ Create manager account</a>
+      <a href="{% url 'admin:accounts_user_changelist' %}" class="gm-btn gm-btn-secondary gm-btn-sm">Table view</a>
+    </div>
+  </div>
+
+  <div class="gm-tabs" role="navigation" aria-label="User role tabs">
+    <a href="?role=all{% if search_q %}&q={{ search_q|urlencode }}{% endif %}" class="gm-tab {% if role_filter == 'all' %}active{% endif %}">
+      All <span>{{ counts.all }}</span>
+    </a>
+    <a href="?role=owner{% if search_q %}&q={{ search_q|urlencode }}{% endif %}" class="gm-tab {% if role_filter == 'owner' %}active{% endif %}">
+      Owners <span>{{ counts.owner }}</span>
+    </a>
+    <a href="?role=manager{% if search_q %}&q={{ search_q|urlencode }}{% endif %}" class="gm-tab {% if role_filter == 'manager' %}active{% endif %}">
+      Managers <span>{{ counts.manager }}</span>
+    </a>
+    <a href="?role=customer{% if search_q %}&q={{ search_q|urlencode }}{% endif %}" class="gm-tab {% if role_filter == 'customer' %}active{% endif %}">
+      Customers <span>{{ counts.customer }}</span>
+    </a>
+    <a href="?role=disabled{% if search_q %}&q={{ search_q|urlencode }}{% endif %}" class="gm-tab {% if role_filter == 'disabled' %}active{% endif %}">
+      Disabled <span>{{ counts.disabled }}</span>
+    </a>
+  </div>
+
+  <form method="get" class="gm-queue-search">
+    <input type="hidden" name="role" value="{{ role_filter }}">
+    <input type="search" name="q" value="{{ search_q }}" placeholder="Search email, name, or phone…" aria-label="Search users">
+    <button type="submit" class="gm-btn gm-btn-secondary">Search</button>
+    {% if search_q %}
+      <a href="?role={{ role_filter }}" class="gm-btn gm-btn-link">Clear</a>
+    {% endif %}
+  </form>
+
+  {% if users %}
+    <div class="gm-panel" style="padding:10px 14px;">
+      <div class="gm-table-scroll">
+        <table class="gm-summary-table">
+          <thead>
+            <tr>
+              <th>Role</th>
+              <th>Name</th>
+              <th>Email</th>
+              <th>Phone</th>
+              <th>Orders</th>
+              <th>Status</th>
+              <th>Joined</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for u in users %}
+              <tr>
+                <td>
+                  {% if u.is_superuser %}
+                    <span class="gm-badge gm-status-delivered">Owner</span>
+                  {% elif u.is_staff %}
+                    <span class="gm-badge gm-status-confirmed">Manager</span>
+                  {% else %}
+                    <span class="gm-badge gm-cod-uncollected">Customer</span>
+                  {% endif %}
+                </td>
+                <td><strong>{{ u.full_name|default:"—" }}</strong></td>
+                <td>{{ u.email }}</td>
+                <td>{% if u.default_phone %}<a href="tel:{{ u.default_phone }}" class="gm-tel-link">{{ u.default_phone }}</a>{% else %}—{% endif %}</td>
+                <td>{{ u.order_count }}</td>
+                <td>
+                  {% if u.is_active %}
+                    <span class="gm-badge gm-status-confirmed">Active</span>
+                  {% else %}
+                    <span class="gm-badge gm-cod-cancelled">Disabled</span>
+                  {% endif %}
+                </td>
+                <td class="gm-small gm-muted">{{ u.date_joined|localtime|date:"d M Y" }}</td>
+                <td>
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                    <a href="{% url 'admin:accounts_user_change' u.pk %}" class="gm-btn gm-btn-secondary gm-btn-sm">Edit</a>
+                    {% if not u.is_superuser and u.pk != request.user.pk %}
+                      <form method="post" action="{% url 'admin:accounts_user_toggle_active' u.pk %}" style="margin:0;">
+                        {% csrf_token %}
+                        <input type="hidden" name="role" value="{{ role_filter }}">
+                        {% if u.is_active %}
+                          <button type="submit" class="gm-btn gm-btn-danger gm-btn-sm">Disable</button>
+                        {% else %}
+                          <button type="submit" class="gm-btn gm-btn-call gm-btn-sm">Enable</button>
+                        {% endif %}
+                      </form>
+                    {% endif %}
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {% else %}
+    <div class="gm-empty-card">
+      <strong>No matching accounts.</strong>
+      <p class="gm-muted">Try switching tabs or clearing your search.</p>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

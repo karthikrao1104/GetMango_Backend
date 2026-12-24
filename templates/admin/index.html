@@ -1,0 +1,185 @@
+{% extends "admin/base_site.html" %}
+{% load i18n static tz %}
+
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static "admin/css/dashboard.css" %}">{% endblock %}
+{% block coltype %}colM{% endblock %}
+{% block bodyclass %}{{ block.super }} dashboard gm-dashboard-body{% endblock %}
+{% block nav-breadcrumbs %}{% endblock %}
+{% block nav-sidebar %}{% endblock %}
+
+{% block content %}
+<div class="gm-queue-wrap">
+  <div class="gm-owner-banner">
+    <div>
+      <div class="gm-banner-top-row">
+        <span class="gm-badge {% if gm_store.ordering_open %}gm-status-confirmed{% else %}gm-status-cancelled{% endif %}">
+          {% if gm_store.ordering_open %}Ordering OPEN{% else %}Ordering CLOSED{% endif %}
+        </span>
+        {% if gm_store.show_sample_notice %}
+          <span class="gm-badge gm-status-awaiting_call">Sample catalog active</span>
+        {% endif %}
+      </div>
+      <h2 class="gm-owner-title">
+        {% if user.is_superuser %}Today’s Owner Desk{% else %}Today’s Manager Desk{% endif %}
+      </h2>
+      <p class="gm-owner-subtitle">
+        Check incoming Cash on Delivery orders, call buyers, update fulfilment, and manage stock — no database access needed.
+      </p>
+    </div>
+    <div class="gm-owner-actions">
+      <a href="{% url 'admin:orders_order_call_queue' %}" class="gm-btn gm-btn-primary">
+        Orders to call ({{ gm_counts.awaiting_call }})
+      </a>
+      <a href="{% url 'admin:orders_order_call_queue' %}?status=ALL" class="gm-btn gm-btn-secondary">All orders</a>
+      {% if user.is_superuser %}
+        <a href="{% url 'admin:accounts_user_control_panel' %}" class="gm-btn gm-btn-secondary">Users &amp; Managers</a>
+        <a href="{% url 'admin:accounts_user_create_manager' %}" class="gm-btn gm-btn-call">+ Create manager</a>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if gm_can_view_orders %}
+    <div class="gm-kpi-row">
+      <a href="{% url 'admin:orders_order_call_queue' %}?status=AWAITING_CALL" class="gm-kpi gm-kpi-link gm-kpi-highlight">
+        <span class="gm-kpi-label">Awaiting call</span>
+        <strong class="gm-kpi-val">{{ gm_counts.awaiting_call }}</strong>
+      </a>
+      <a href="{% url 'admin:orders_order_call_queue' %}?status=CONFIRMED" class="gm-kpi gm-kpi-link">
+        <span class="gm-kpi-label">Confirmed</span>
+        <strong class="gm-kpi-val">{{ gm_counts.confirmed }}</strong>
+      </a>
+      <a href="{% url 'admin:orders_order_call_queue' %}?status=PACKED" class="gm-kpi gm-kpi-link">
+        <span class="gm-kpi-label">Packed</span>
+        <strong class="gm-kpi-val">{{ gm_counts.packed }}</strong>
+      </a>
+      <a href="{% url 'admin:orders_order_call_queue' %}?status=OUT_FOR_DELIVERY" class="gm-kpi gm-kpi-link">
+        <span class="gm-kpi-label">Out for delivery</span>
+        <strong class="gm-kpi-val">{{ gm_counts.out_for_delivery }}</strong>
+      </a>
+      <a href="{% url 'admin:orders_order_call_queue' %}?status=DELIVERED" class="gm-kpi gm-kpi-link">
+        <span class="gm-kpi-label">Delivered</span>
+        <strong class="gm-kpi-val">{{ gm_counts.delivered }}</strong>
+      </a>
+      <div class="gm-kpi gm-kpi-warn">
+        <span class="gm-kpi-label">Pending COD</span>
+        <strong class="gm-kpi-val">{{ gm_pending_cod }}</strong>
+      </div>
+      <div class="gm-kpi gm-kpi-ok">
+        <span class="gm-kpi-label">Collected COD</span>
+        <strong class="gm-kpi-val">{{ gm_collected_cod }}</strong>
+      </div>
+    </div>
+
+    <section class="gm-panel">
+      <div class="gm-panel-head">
+        <div>
+          <h3>Current active orders ({{ gm_active_orders|length }})</h3>
+          <p class="gm-muted gm-small">Awaiting call, confirmed, packed, and out for delivery — oldest first.</p>
+        </div>
+        <a href="{% url 'admin:orders_order_call_queue' %}?status=ALL" class="gm-btn gm-btn-secondary gm-btn-sm">Open full orders board</a>
+      </div>
+
+      {% if gm_active_orders %}
+        <div class="gm-queue-list">
+          {% for order in gm_active_orders %}
+            <article class="gm-queue-card">
+              <div class="gm-queue-card-top">
+                <div>
+                  <a href="{% url 'admin:orders_order_change' order.pk %}" class="gm-order-ref">{{ order.reference }}</a>
+                  <div class="gm-muted gm-small">{{ order.created_at|localtime|date:"d M Y, g:i A" }} IST</div>
+                </div>
+                <div class="gm-queue-amt">{{ order.agreed_total_display|default:order.estimated_total_display }}</div>
+              </div>
+              <div class="gm-badge-row" style="margin-bottom:8px;">
+                <span class="gm-badge gm-status-{{ order.status|lower }}">{{ order.get_status_display }}</span>
+                <span class="gm-badge gm-cod-{{ order.cod_status|lower }}">{{ order.get_cod_status_display }}</span>
+              </div>
+              <div class="gm-queue-buyer">
+                <strong>{{ order.recipient_name }}</strong>
+                <span>{{ order.city }} — {{ order.pincode }}</span>
+              </div>
+              <div class="gm-queue-items">
+                {{ order.total_boxes }} box{{ order.total_boxes|pluralize:"es" }} · {{ order.total_weight_display }} ·
+                {% for item in order.items.all %}{{ item.variety_name }} ({{ item.pack_label }}) × {{ item.quantity }}{% if not forloop.last %}, {% endif %}{% endfor %}
+              </div>
+              <div class="gm-queue-card-actions">
+                <a href="tel:{{ order.phone }}" class="gm-btn gm-btn-call">Call {{ order.phone }}</a>
+                <a href="{% url 'admin:orders_order_change' order.pk %}" class="gm-btn gm-btn-primary">Open &amp; update</a>
+              </div>
+            </article>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="gm-empty-card" style="border-style:dashed;">
+          <strong>No active orders right now.</strong>
+          <p class="gm-muted gm-small">New customer orders will appear here immediately after checkout.</p>
+        </div>
+      {% endif %}
+    </section>
+  {% endif %}
+
+  <div class="gm-detail-grid">
+    {% if user.is_superuser and gm_user_counts %}
+      <section class="gm-panel">
+        <div class="gm-panel-head">
+          <h3>User &amp; Role Control</h3>
+          <a href="{% url 'admin:accounts_user_control_panel' %}" class="gm-tel-link">Manage all →</a>
+        </div>
+        <div class="gm-mini-stats">
+          <a href="{% url 'admin:accounts_user_control_panel' %}?role=owner" class="gm-mini-stat">
+            <span>Owners</span><strong>{{ gm_user_counts.owners }}</strong>
+          </a>
+          <a href="{% url 'admin:accounts_user_control_panel' %}?role=manager" class="gm-mini-stat">
+            <span>Managers</span><strong>{{ gm_user_counts.managers }}</strong>
+          </a>
+          <a href="{% url 'admin:accounts_user_control_panel' %}?role=customer" class="gm-mini-stat">
+            <span>Customers</span><strong>{{ gm_user_counts.customers }}</strong>
+          </a>
+          <a href="{% url 'admin:accounts_user_control_panel' %}?role=disabled" class="gm-mini-stat">
+            <span>Disabled</span><strong>{{ gm_user_counts.disabled }}</strong>
+          </a>
+        </div>
+        <div class="gm-owner-actions" style="margin-top:12px;">
+          <a href="{% url 'admin:accounts_user_create_manager' %}" class="gm-btn gm-btn-primary gm-btn-sm">+ Create manager account</a>
+          <a href="{% url 'admin:accounts_user_control_panel' %}" class="gm-btn gm-btn-secondary gm-btn-sm">Open Users panel</a>
+        </div>
+      </section>
+    {% endif %}
+
+    {% if gm_can_view_catalog %}
+      <section class="gm-panel">
+        <div class="gm-panel-head">
+          <h3>Catalog &amp; Harvest Stock</h3>
+          <a href="{% url 'admin:catalog_pack_changelist' %}" class="gm-tel-link">All packs →</a>
+        </div>
+        <div class="gm-owner-actions" style="margin-bottom:12px;">
+          <a href="{% url 'admin:catalog_mangovariety_changelist' %}" class="gm-btn gm-btn-secondary gm-btn-sm">Varieties &amp; photos</a>
+          <a href="{% url 'admin:catalog_pack_changelist' %}" class="gm-btn gm-btn-secondary gm-btn-sm">Pack prices &amp; stock</a>
+          <a href="{% url 'admin:catalog_serviceablepincode_changelist' %}" class="gm-btn gm-btn-secondary gm-btn-sm">Delivery PINs</a>
+          <a href="{% url 'admin:catalog_storesettings_changelist' %}" class="gm-btn gm-btn-secondary gm-btn-sm">Store settings</a>
+        </div>
+        {% if gm_low_stock_packs %}
+          <p class="gm-small" style="color:#8a3908;font-weight:700;margin:0 0 6px;">Low stock alerts (≤ 3 boxes):</p>
+          <ul class="gm-timeline">
+            {% for p in gm_low_stock_packs %}
+              <li>
+                <strong>{{ p.variety.name }} ({{ p.label }})</strong> — {{ p.available_stock }} box{{ p.available_stock|pluralize:"es" }} left
+                · <a href="{% url 'admin:catalog_pack_change' p.pk %}" class="gm-tel-link">Update stock</a>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="gm-muted gm-small">All active packs have more than 3 boxes in stock.</p>
+        {% endif %}
+      </section>
+    {% endif %}
+  </div>
+
+  <details class="gm-panel gm-advanced-details">
+    <summary>All Admin Tables (advanced database views)</summary>
+    <div style="margin-top:14px;">
+      {% include "admin/app_list.html" with app_list=app_list show_changelinks=True %}
+    </div>
+  </details>
+</div>
+{% endblock %}

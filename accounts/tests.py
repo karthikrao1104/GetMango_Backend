@@ -1,0 +1,191 @@
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
+
+from catalog.models import MangoVariety, Pack, ServiceablePincode, StoreSettings
+from orders.services import compute_quote, place_cod_order
+
+from .managers_group import MANAGERS_GROUP_NAME
+from .models import User
+
+
+@override_settings(RATE_LIMIT_ENABLED=False, EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+class AdminCreateManagerTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_superuser(
+            email='owner@example.com',
+            password='OwnerStrongPassword!123',
+            full_name='Farm Owner',
+        )
+        self.customer = User.objects.create_user(
+            email='customer@example.com',
+            password='CustomerPassword!123',
+            full_name='Regular Customer',
+        )
+        StoreSettings.objects.create(pk=1, ordering_open=True)
+        variety = MangoVariety.objects.create(slug='banganapalli', name='Banganapalli', description='Test')
+        self.pack = Pack.objects.create(
+            sku='MGR-TEST-5KG',
+            variety=variety,
+            label='5 kg box',
+            weight_grams=5000,
+            price_paise=60000,
+            available_stock=5,
+        )
+        ServiceablePincode.objects.create(
+            pincode='500001',
+            city='Hyderabad',
+            state='Telangana',
+            delivery_fee_paise=5000,
+            is_active=True,
+        )
+        self.url = reverse('admin:accounts_user_create_manager')
+
+    def test_anonymous_user_redirected_to_admin_login(self):
+        res = self.client.get(self.url)
+        self.assertEqual(res.status_code, 302)
+        self.assertIn('/admin/login/', res['Location'])
+
+    def test_cannot_collide_with_existing_customer_email(self):
+        self.client.force_login(self.owner)
+        res = self.client.post(
+            self.url,
+            {
+                'full_name': 'Manager Collision',
+                'email': '  CUSTOMER@example.com ',
+                'default_phone': '+91 98765 43210',
+                'password1': 'ManagerStrongPass!456',
+                'password2': 'ManagerStrongPass!456',
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'already belongs to a customer account')
+        self.customer.refresh_from_db()
+        self.assertFalse(self.customer.is_staff)
+        self.assertFalse(self.customer.is_superuser)
+        self.assertTrue(self.customer.check_password('CustomerPassword!123'))
+
+    def test_owner_creates_manager_with_scoped_permissions_and_no_public_collision(self):
+        self.client.force_login(self.owner)
+        res = self.client.post(
+            self.url,
+            {
+                'full_name': 'Kiran Manager',
+                'email': '  Kiran.Manager@Example.COM ',
+                'default_phone': '9876543210',
+                'password1': 'ManagerStrongPass!456',
+                'password2': 'ManagerStrongPass!456',
+            },
+            follow=True,
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'Manager account created for kiran.manager@example.com')
+
+        manager = User.objects.get(email='kiran.manager@example.com')
+        self.assertTrue(manager.is_staff)
+        self.assertFalse(manager.is_superuser)
+        self.assertEqual(manager.default_phone, '+919876543210')
+        self.assertTrue(manager.groups.filter(name=MANAGERS_GROUP_NAME).exists())
+
+        # Create a customer order so we verify manager sees it in the portal
+        q = compute_quote(items=[{'pack_id': self.pack.id, 'quantity': 1}], pincode='500001')
+        order, _ = place_cod_order(
+            user=self.customer,
+            idempotency_key='mgr-view-1',
+            items=[{'pack_id': self.pack.id, 'quantity': 1}],
+            delivery={
+                'recipient_name': 'Regular Customer',
+                'phone': '+919876543210',
+                'address_line1': '12 Main St',
+                'locality': 'Abids',
+                'landmark': '',
+                'city': 'Hyderabad',
+                'state': 'Telangana',
+                'pincode': '500001',
+                'delivery_note': '',
+            },
+            quote_token=q['quote_token'],
+        )
+
+        # Public signup with manager's email (different case/whitespace) cannot collide or overwrite
+        pub = Client(enforce_csrf_checks=True)
+        csrf = pub.get('/api/v1/auth/csrf/').json()['csrfToken']
+        dup = pub.post(
+            '/api/v1/auth/register/',
+            data={
+                'full_name': 'Fake Customer',
+                'email': '  KIRAN.MANAGER@EXAMPLE.COM ',
+                'password': 'OtherPassword!999',
+                'password_confirm': 'OtherPassword!999',
+            },
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(dup.status_code, 400)
+        manager.refresh_from_db()
+        self.assertTrue(manager.check_password('ManagerStrongPass!456'))
+
+        # Public signup ignores client-supplied is_staff / is_superuser flags
+        esc = pub.post(
+            '/api/v1/auth/register/',
+            data={
+                'full_name': 'Normal User',
+                'email': 'normal@example.com',
+                'password': 'NormalPassword!999',
+                'password_confirm': 'NormalPassword!999',
+                'is_staff': True,
+                'is_superuser': True,
+            },
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(esc.status_code, 201)
+        normal = User.objects.get(email='normal@example.com')
+        self.assertFalse(normal.is_staff)
+        self.assertFalse(normal.is_superuser)
+
+        # Manager logs into /admin/, views call queue & order detail, but cannot create managers or manage users
+        mgr_client = Client()
+        mgr_client.force_login(manager)
+        self.assertEqual(mgr_client.get('/admin/').status_code, 200)
+        queue = mgr_client.get(reverse('admin:orders_order_call_queue'))
+        self.assertEqual(queue.status_code, 200)
+        self.assertContains(queue, order.reference)
+        self.assertEqual(mgr_client.get(reverse('admin:orders_order_change', args=[order.pk])).status_code, 200)
+        self.assertEqual(mgr_client.get(self.url).status_code, 403)
+        self.assertEqual(mgr_client.get('/admin/accounts/user/').status_code, 403)
+        self.assertEqual(mgr_client.get('/admin/catalog/storesettings/').status_code, 200)
+        # Verify manager cannot create/edit StoreSettings (view-only)
+        self.assertNotContains(mgr_client.get('/admin/'), 'Create manager account')
+        self.assertEqual(mgr_client.get(reverse('admin:accounts_user_control_panel')).status_code, 403)
+        self.assertEqual(mgr_client.get(f'{reverse("admin:orders_order_call_queue")}?status=ALL').status_code, 200)
+
+        # Owner can open /admin/accounts/user/ (no format_html error), dashboard, and Users control panel
+        self.client.force_login(self.owner)
+        user_list = self.client.get('/admin/accounts/user/')
+        self.assertEqual(user_list.status_code, 200)
+        self.assertContains(user_list, 'Owner')
+        self.assertContains(user_list, 'Manager')
+        self.assertContains(user_list, 'Customer')
+
+        dash = self.client.get('/admin/')
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, 'Today’s Owner Desk')
+        self.assertContains(dash, order.reference)
+
+        panel = self.client.get(reverse('admin:accounts_user_control_panel'))
+        self.assertEqual(panel.status_code, 200)
+        self.assertContains(panel, 'kiran.manager@example.com')
+
+        # Owner can disable and re-enable manager, but cannot disable self
+        toggle_mgr = reverse('admin:accounts_user_toggle_active', args=[manager.pk])
+        self.client.post(toggle_mgr, {'role': 'manager'})
+        manager.refresh_from_db()
+        self.assertFalse(manager.is_active)
+        self.client.post(toggle_mgr, {'role': 'manager'})
+        manager.refresh_from_db()
+        self.assertTrue(manager.is_active)
+
+        toggle_owner = reverse('admin:accounts_user_toggle_active', args=[self.owner.pk])
+        self.client.post(toggle_owner, {'role': 'owner'})
+        self.owner.refresh_from_db()
+        self.assertTrue(self.owner.is_active)

@@ -1,0 +1,29 @@
+{% extends "admin/base.html" %}
+{% load static %}
+
+{% block title %}{{ title }} | Get Mango Owner{% endblock %}
+
+{% block extrahead %}
+{{ block.super }}
+<link rel="stylesheet" href="{% static 'admin/getmango_admin.css' %}">
+{% endblock %}
+
+{% block branding %}
+<h1 id="site-name">
+  <a href="{% url 'admin:index' %}" class="gm-brand-link">
+    <span class="gm-brand-dot" aria-hidden="true"></span>
+    <span>Get Mango</span>
+    <span class="gm-brand-sub">{% if user.is_superuser %}Owner Desk{% else %}Manager Desk{% endif %}</span>
+  </a>
+</h1>
+{% endblock %}
+
+{% block nav-global %}
+<a href="{% url 'admin:index' %}" class="gm-nav-pill gm-nav-pill-subtle">Dashboard</a>
+<a href="{% url 'admin:orders_order_call_queue' %}" class="gm-nav-pill">Orders board</a>
+{% if user.is_superuser %}
+  <a href="{% url 'admin:accounts_user_control_panel' %}" class="gm-nav-pill gm-nav-pill-subtle">Users</a>
+  <a href="{% url 'admin:accounts_user_create_manager' %}" class="gm-nav-pill gm-nav-pill-subtle">+ Manager</a>
+{% endif %}
+<a href="/" class="gm-nav-pill gm-nav-pill-subtle">Storefront ↗</a>
+{% endblock %}

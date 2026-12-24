@@ -1,0 +1,242 @@
+{% extends "admin/change_form.html" %}
+{% load tz %}
+
+{% block content %}
+{% if gm_order %}
+<div class="gm-detail-wrap">
+  <div class="gm-detail-top">
+    <div>
+      <a href="{{ gm_queue_url }}" class="gm-back-link">← Back to Orders to call</a>
+      <h2 class="gm-page-h2">{{ gm_order.reference }}</h2>
+      <div class="gm-badge-row">
+        <span class="gm-badge gm-status-{{ gm_order.status|lower }}">{{ gm_order.get_status_display }}</span>
+        <span class="gm-badge gm-cod-{{ gm_order.cod_status|lower }}">{{ gm_order.get_cod_status_display }}</span>
+        <span class="gm-muted gm-small">{{ gm_order.created_at|localtime|date:"d M Y, g:i A" }} IST</span>
+      </div>
+    </div>
+    <a href="tel:{{ gm_order.phone }}" class="gm-btn gm-btn-call gm-btn-lg">Call {{ gm_order.phone }}</a>
+  </div>
+
+  <div class="gm-detail-grid">
+    <section class="gm-panel">
+      <h3>Buyer &amp; Delivery Address</h3>
+      <p><strong>{{ gm_order.recipient_name }}</strong></p>
+      <p><a href="tel:{{ gm_order.phone }}" class="gm-tel-link">{{ gm_order.phone }}</a> · <a href="mailto:{{ gm_order.customer_email }}">{{ gm_order.customer_email }}</a></p>
+      <p class="gm-address">{{ gm_order.full_address_line }}</p>
+      {% if gm_order.delivery_note %}
+        <p class="gm-note-box"><strong>Buyer note:</strong> {{ gm_order.delivery_note }}</p>
+      {% endif %}
+    </section>
+
+    <section class="gm-panel">
+      <h3>Order Amounts (Cash on Delivery)</h3>
+      <table class="gm-summary-table">
+        <tbody>
+          <tr><th>Boxes / Weight</th><td>{{ gm_order.total_boxes }} box{{ gm_order.total_boxes|pluralize:"es" }} · {{ gm_order.total_weight_display }}</td></tr>
+          <tr><th>Subtotal</th><td>{{ gm_subtotal_display }}</td></tr>
+          <tr><th>Delivery fee</th><td>{{ gm_delivery_fee_display }}</td></tr>
+          <tr><th>Estimated COD total</th><td><strong>{{ gm_estimate_display }}</strong></td></tr>
+          {% if gm_agreed_display %}
+            <tr><th>Agreed COD total</th><td><strong class="gm-accent-text">{{ gm_agreed_display }}</strong></td></tr>
+          {% endif %}
+          {% if gm_order.price_change_reason %}
+            <tr><th>Adjustment reason (staff only)</th><td>{{ gm_order.price_change_reason }}</td></tr>
+          {% endif %}
+          <tr><th>COD status</th><td>{{ gm_order.get_cod_status_display }}{% if gm_collected_display %} ({{ gm_collected_display }} on {{ gm_order.cod_collected_at|localtime|date:"d M Y, g:i A" }} IST){% endif %}</td></tr>
+          <tr><th>Call attempts</th><td>{{ gm_order.call_attempts }}{% if gm_order.next_callback_at %} · Next callback: {{ gm_order.next_callback_at|localtime|date:"d M, g:i A" }} IST{% endif %}</td></tr>
+          <tr><th>Stock restored</th><td>{% if gm_order.stock_restored %}Yes ({{ gm_order.stock_restored_at|localtime|date:"d M Y, g:i A" }} IST){% else %}No{% endif %}</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+
+  <section class="gm-panel">
+    <h3>Ordered Packs (snapshot at order time)</h3>
+    <div class="gm-table-scroll">
+      <table class="gm-summary-table">
+        <thead>
+          <tr><th>Variety</th><th>Pack</th><th>SKU</th><th>Qty</th><th>Unit price</th><th>Line total</th></tr>
+        </thead>
+        <tbody>
+          {% for item in gm_items %}
+          <tr>
+            <td>{{ item.variety_name }}</td>
+            <td>{{ item.pack_label }} ({{ item.weight_display }})</td>
+            <td>{{ item.sku }}</td>
+            <td>{{ item.quantity }}</td>
+            <td>{{ item.unit_price_display }}</td>
+            <td>{{ item.line_total_display }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {% if gm_can_manage or gm_can_collect or gm_can_restock %}
+  <section class="gm-panel gm-panel-actions">
+    <h3>Owner Actions</h3>
+
+    {% if gm_order.status == 'AWAITING_CALL' and gm_can_manage %}
+      <div class="gm-action-grid">
+        <form method="post" action="{{ gm_workflow_url }}" class="gm-action-card">
+          {% csrf_token %}
+          <input type="hidden" name="gm_action" value="confirm">
+          <h4>Confirm order</h4>
+          <label for="id_agreed_total_inr">Agreed COD total (₹)</label>
+          <input id="id_agreed_total_inr" type="number" step="0.01" min="0" name="agreed_total_inr" value="{{ gm_estimate_rupees }}" {% if not gm_can_adjust_price %}readonly{% endif %}>
+          {% if gm_can_adjust_price %}
+            <label for="id_price_reason">Reason (required only if changed from {{ gm_estimate_display }})</label>
+            <input id="id_price_reason" type="text" name="price_change_reason" placeholder="Staff-only reason for any price change">
+            <label class="gm-checkbox"><input type="checkbox" name="buyer_agreed"> Buyer agreed to the updated total by phone</label>
+          {% endif %}
+          <label for="id_confirm_note">Optional internal note</label>
+          <input id="id_confirm_note" type="text" name="note" placeholder="e.g., prefers evening delivery">
+          <button type="submit" class="gm-btn gm-btn-primary">Confirm order</button>
+        </form>
+
+        <form method="post" action="{{ gm_workflow_url }}" class="gm-action-card">
+          {% csrf_token %}
+          <input type="hidden" name="gm_action" value="no_answer">
+          <h4>No answer</h4>
+          <p class="gm-muted gm-small">Logs a call attempt and keeps this order in the call queue.</p>
+          <label for="id_noans_note">Optional note</label>
+          <input id="id_noans_note" type="text" name="note" placeholder="Rang twice, switched off">
+          <button type="submit" class="gm-btn gm-btn-secondary">Log no answer</button>
+        </form>
+
+        <form method="post" action="{{ gm_workflow_url }}" class="gm-action-card">
+          {% csrf_token %}
+          <input type="hidden" name="gm_action" value="schedule_callback">
+          <h4>Schedule callback</h4>
+          <label for="id_callback_at">Callback date &amp; time</label>
+          <input id="id_callback_at" type="datetime-local" name="callback_at" required>
+          <label for="id_cb_note">Optional note</label>
+          <input id="id_cb_note" type="text" name="note" placeholder="Call after 6 PM">
+          <button type="submit" class="gm-btn gm-btn-secondary">Save callback</button>
+        </form>
+      </div>
+    {% endif %}
+
+    {% if gm_order.status == 'CONFIRMED' and gm_can_manage %}
+      <form method="post" action="{{ gm_workflow_url }}" class="gm-action-card gm-action-inline">
+        {% csrf_token %}
+        <input type="hidden" name="gm_action" value="pack">
+        <input type="text" name="note" placeholder="Optional packing note">
+        <button type="submit" class="gm-btn gm-btn-primary">Mark Packed</button>
+      </form>
+    {% endif %}
+
+    {% if gm_order.status == 'PACKED' and gm_can_manage %}
+      <form method="post" action="{{ gm_workflow_url }}" class="gm-action-card gm-action-inline">
+        {% csrf_token %}
+        <input type="hidden" name="gm_action" value="dispatch">
+        <input type="text" name="note" placeholder="Optional dispatch / driver note">
+        <button type="submit" class="gm-btn gm-btn-primary">Mark Out for delivery</button>
+      </form>
+    {% endif %}
+
+    {% if gm_order.status == 'OUT_FOR_DELIVERY' and gm_can_manage %}
+      <div class="gm-action-grid">
+        <form method="post" action="{{ gm_workflow_url }}" class="gm-action-card">
+          {% csrf_token %}
+          <input type="hidden" name="gm_action" value="deliver">
+          <h4>Mark Delivered</h4>
+          <p class="gm-muted gm-small">Does NOT mark cash collected. Record COD collection separately below once cash is received.</p>
+          <input type="text" name="note" placeholder="Optional delivery note">
+          <button type="submit" class="gm-btn gm-btn-primary">Mark Delivered</button>
+        </form>
+        <form method="post" action="{{ gm_workflow_url }}" class="gm-action-card gm-action-danger">
+          {% csrf_token %}
+          <input type="hidden" name="gm_action" value="delivery_failed">
+          <h4>Delivery failed</h4>
+          <p class="gm-muted gm-small">Does NOT automatically restock perishable mangoes.</p>
+          <input type="text" name="reason" required placeholder="Reason delivery failed">
+          <button type="submit" class="gm-btn gm-btn-danger">Mark Delivery failed</button>
+        </form>
+      </div>
+    {% endif %}
+
+    {% if gm_order.status == 'DELIVERY_FAILED' and not gm_order.stock_restored and gm_can_restock %}
+      <form method="post" action="{{ gm_workflow_url }}" class="gm-action-card">
+        {% csrf_token %}
+        <input type="hidden" name="gm_action" value="restock_failed">
+        <h4>Manual restock after fruit inspection</h4>
+        <p class="gm-muted gm-small">Only restore stock if the returned packs were inspected and remain intact and sellable.</p>
+        <input type="text" name="reason" required placeholder="Inspection confirmation note">
+        <button type="submit" class="gm-btn gm-btn-secondary">Restore sellable stock once</button>
+      </form>
+    {% endif %}
+
+    {% if gm_can_collect and gm_order.cod_status == 'UNCOLLECTED' %}
+      {% if gm_order.status == 'DELIVERED' or gm_order.status == 'OUT_FOR_DELIVERY' %}
+        <form method="post" action="{{ gm_workflow_url }}" class="gm-action-card">
+          {% csrf_token %}
+          <input type="hidden" name="gm_action" value="collect_cod">
+          <h4>Record Cash on Delivery collection</h4>
+          <label for="id_collected_inr">Amount received (₹)</label>
+          <input id="id_collected_inr" type="number" step="0.01" min="0" name="collected_amount_inr" value="{{ gm_effective_rupees }}" required>
+          <input type="text" name="note" placeholder="Optional cash handover note">
+          <button type="submit" class="gm-btn gm-btn-primary">Record COD collected</button>
+        </form>
+      {% endif %}
+    {% endif %}
+
+    {% if gm_can_manage %}
+      {% if gm_order.status == 'AWAITING_CALL' or gm_order.status == 'CONFIRMED' or gm_order.status == 'PACKED' %}
+        <form method="post" action="{{ gm_workflow_url }}" class="gm-action-card gm-action-danger">
+          {% csrf_token %}
+          <input type="hidden" name="gm_action" value="cancel">
+          <h4>Cancel order (restores stock once)</h4>
+          <input type="text" name="reason" required placeholder="Cancellation reason (staff record)">
+          <button type="submit" class="gm-btn gm-btn-danger">Cancel order</button>
+        </form>
+      {% endif %}
+
+      <form method="post" action="{{ gm_workflow_url }}" class="gm-action-card">
+        {% csrf_token %}
+        <input type="hidden" name="gm_action" value="add_note">
+        <h4>Add private staff note</h4>
+        <textarea name="note" rows="2" required placeholder="Internal remark (never shown to the buyer)"></textarea>
+        <button type="submit" class="gm-btn gm-btn-secondary">Save internal note</button>
+      </form>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  <div class="gm-detail-grid">
+    <section class="gm-panel">
+      <h3>Private Staff Log (internal only)</h3>
+      {% if gm_staff_notes %}
+        <ul class="gm-timeline">
+          {% for n in gm_staff_notes %}
+            <li>
+              <div class="gm-small gm-muted">{{ n.created_at|localtime|date:"d M Y, g:i A" }} IST · {{ n.get_kind_display }}{% if n.author %} · {{ n.author.email }}{% endif %}</div>
+              <div>{{ n.body }}</div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="gm-muted gm-small">No internal notes logged yet.</p>
+      {% endif %}
+    </section>
+
+    <section class="gm-panel">
+      <h3>Customer-Visible Timeline</h3>
+      {% if gm_events %}
+        <ul class="gm-timeline">
+          {% for ev in gm_events %}
+            <li>
+              <div class="gm-small gm-muted">{{ ev.created_at|localtime|date:"d M Y, g:i A" }} IST · {{ ev.get_status_display }}</div>
+              <div>{{ ev.customer_message }}</div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="gm-muted gm-small">No customer events yet.</p>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
