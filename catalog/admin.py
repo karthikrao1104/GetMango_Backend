@@ -22,8 +22,8 @@ class StoreSettingsAdmin(admin.ModelAdmin):
             {
                 'fields': ('ordering_open', 'harvest_status_note'),
                 'description': (
-                    'Keep ordering closed until real mango varieties, pack prices, stock, '
-                    'and delivery PIN codes are configured.'
+                    'Orders remain open unless switched OFF here or from the Owner/Manager Desk. '
+                    'The harvest status note is shown only when ordering is paused.'
                 ),
             },
         ),

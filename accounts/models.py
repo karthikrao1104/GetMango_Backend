@@ -130,6 +130,7 @@ class User(AbstractBaseUser, PermissionsMixin):
                 'can_view_customers': True,
                 'can_manage_catalog': True,
                 'can_manage_store_settings': True,
+                'can_toggle_ordering': True,
                 'can_manage_team': True,
             }
         if self.is_staff or self.role == UserRole.MANAGER:
@@ -143,6 +144,7 @@ class User(AbstractBaseUser, PermissionsMixin):
                 'can_view_customers': bool(self.can_view_customers),
                 'can_manage_catalog': bool(self.can_manage_catalog),
                 'can_manage_store_settings': False,
+                'can_toggle_ordering': True,
                 'can_manage_team': False,
             }
         return {
@@ -155,6 +157,7 @@ class User(AbstractBaseUser, PermissionsMixin):
             'can_view_customers': False,
             'can_manage_catalog': False,
             'can_manage_store_settings': False,
+            'can_toggle_ordering': False,
             'can_manage_team': False,
         }
 

@@ -36,7 +36,7 @@ class CreateManagerForm(forms.Form):
     password1 = forms.CharField(
         label='Password',
         strip=False,
-        help_text='At least 8 characters. Avoid common or all-numeric passwords.',
+        help_text='At least 4 characters.',
         widget=forms.PasswordInput(attrs={'autocomplete': 'new-password'}),
     )
     password2 = forms.CharField(

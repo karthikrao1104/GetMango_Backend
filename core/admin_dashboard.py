@@ -1,6 +1,9 @@
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
 from django.db.models import Sum
+from django.shortcuts import redirect
 from django.template.response import TemplateResponse
+from django.urls import reverse
 
 from accounts.models import User
 from catalog.models import Pack, StoreSettings
@@ -108,3 +111,37 @@ def owner_dashboard_view(request):
         'gm_user_counts': user_counts,
     }
     return TemplateResponse(request, 'admin/index.html', context)
+
+
+def toggle_ordering_view(request):
+    """Allow active Admins and Managers to open or pause order sessions from the desk."""
+    user = request.user
+    if not (user.is_active and (user.is_superuser or user.is_staff)):
+        raise PermissionDenied('Manager or admin access is required.')
+
+    if request.method == 'POST':
+        store = StoreSettings.get_solo()
+        raw_state = (request.POST.get('ordering_open') or '').strip().lower()
+        if raw_state in ('true', '1', 'on', 'open'):
+            next_open = True
+        elif raw_state in ('false', '0', 'off', 'paused', 'closed'):
+            next_open = False
+        else:
+            next_open = not store.ordering_open
+
+        store.ordering_open = next_open
+        update_fields = ['ordering_open', 'updated_at']
+        if 'harvest_status_note' in request.POST:
+            store.harvest_status_note = str(request.POST.get('harvest_status_note') or '').strip()[:240]
+            update_fields.append('harvest_status_note')
+        store.save(update_fields=update_fields)
+
+        if next_open:
+            messages.success(request, 'Orders are now OPEN. Customers can place Cash on Delivery orders.')
+        else:
+            messages.success(
+                request,
+                'Orders are now PAUSED. Customers will see the paused notice until you switch ordering back ON.',
+            )
+
+    return redirect(reverse('admin:index'))

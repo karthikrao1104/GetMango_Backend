@@ -217,7 +217,7 @@ def compute_quote(*, items: list[dict], pincode: str, lock_rows: bool = False) -
     if not store.ordering_open:
         note = f' {store.harvest_status_note}' if store.harvest_status_note else ''
         raise OrderServiceError(
-            f'Orders are currently closed.{note}',
+            f'Orders are currently paused.{note}',
             code='ordering_closed',
             status_code=409,
         )

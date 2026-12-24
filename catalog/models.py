@@ -9,13 +9,13 @@ from core.validators import normalize_pincode, validate_image_upload, validate_p
 class StoreSettings(models.Model):
     store_name = models.CharField(max_length=80, default='Get Mango', editable=False)
     ordering_open = models.BooleanField(
-        default=False,
-        help_text='Enable only after real varieties, prices, stock, and delivery PIN codes are ready.',
+        default=True,
+        help_text='Keep ON to accept customer orders. Switch OFF anytime from the Manager or Admin panel to pause ordering.',
     )
     harvest_status_note = models.CharField(
         max_length=240,
         blank=True,
-        help_text='Shown honestly when ordering is paused or harvest is upcoming.',
+        help_text='Shown on the storefront only when ordering is paused.',
     )
     hero_headline = models.CharField(max_length=120, default='Mangoes from our family farm')
     farm_tagline = models.CharField(
@@ -81,7 +81,7 @@ class StoreSettings(models.Model):
         verbose_name_plural = 'store settings'
 
     def __str__(self):
-        state = 'Ordering OPEN' if self.ordering_open else 'Ordering CLOSED'
+        state = 'Ordering OPEN' if self.ordering_open else 'Ordering PAUSED'
         return f'Get Mango Settings ({state})'
 
     def save(self, *args, **kwargs):

@@ -1,5 +1,7 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Prefetch, Q
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
 from rest_framework import generics, permissions, status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
@@ -23,6 +25,7 @@ class CatalogPagination(PageNumberPagination):
     max_page_size = 48
 
 
+@method_decorator(never_cache, name='dispatch')
 class StoreSettingsView(APIView):
     permission_classes = [permissions.AllowAny]
 

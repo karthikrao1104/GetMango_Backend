@@ -15,6 +15,7 @@ urlpatterns = [
     path('catalog/packs/<int:pk>/', views.ManagePackUpdateView.as_view(), name='manage-pack-update'),
     path('catalog/pincodes/', views.ManagePincodeListCreateView.as_view(), name='manage-pincodes'),
     path('catalog/pincodes/<int:pk>/', views.ManagePincodeUpdateView.as_view(), name='manage-pincode-detail'),
+    path('ordering-status/', views.ManageOrderingStatusView.as_view(), name='manage-ordering-status'),
     path('settings/', views.ManageStoreSettingsView.as_view(), name='manage-settings'),
     path('team/', views.ManageTeamListCreateView.as_view(), name='manage-team'),
     path('team/<int:pk>/', views.ManageTeamUpdateView.as_view(), name='manage-team-detail'),

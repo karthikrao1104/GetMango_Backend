@@ -7,7 +7,7 @@ from django.http import FileResponse, Http404, JsonResponse
 from django.urls import include, path, re_path
 
 from core import health
-from core.admin_dashboard import owner_dashboard_view
+from core.admin_dashboard import owner_dashboard_view, toggle_ordering_view
 
 admin.site.site_header = 'Get Mango — Owner Desk'
 admin.site.site_title = 'Get Mango Owner'
@@ -35,6 +35,7 @@ def serve_spa(request, path_tail=''):
 
 
 urlpatterns = [
+    path('admin/toggle-ordering/', admin.site.admin_view(toggle_ordering_view), name='gm-admin-toggle-ordering'),
     path('admin/', admin.site.admin_view(owner_dashboard_view), name='gm-admin-dashboard'),
     path('admin/', admin.site.urls),
     path('api/v1/health/live/', health.live, name='health-live'),

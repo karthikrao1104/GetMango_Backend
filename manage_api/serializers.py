@@ -385,6 +385,12 @@ class ManagePincodeSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class OrderingStatusSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = StoreSettings
+        fields = ['ordering_open', 'harvest_status_note']
+
+
 class ManageStoreSettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = StoreSettings

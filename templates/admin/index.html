@@ -13,8 +13,23 @@
     <div>
       <div class="gm-banner-top-row">
         <span class="gm-badge {% if gm_store.ordering_open %}gm-status-confirmed{% else %}gm-status-cancelled{% endif %}">
-          {% if gm_store.ordering_open %}Ordering OPEN{% else %}Ordering CLOSED{% endif %}
+          {% if gm_store.ordering_open %}Orders OPEN{% else %}Orders PAUSED{% endif %}
         </span>
+        <form method="post" action="{% url 'gm-admin-toggle-ordering' %}" class="gm-order-switch-form">
+          {% csrf_token %}
+          <input type="hidden" name="ordering_open" value="{% if gm_store.ordering_open %}false{% else %}true{% endif %}">
+          <button
+            type="submit"
+            role="switch"
+            aria-checked="{% if gm_store.ordering_open %}true{% else %}false{% endif %}"
+            class="gm-order-switch {% if gm_store.ordering_open %}gm-switch-on{% else %}gm-switch-off{% endif %}"
+          >
+            <span class="gm-switch-track" aria-hidden="true">
+              <span class="gm-switch-thumb"></span>
+            </span>
+            <span>{% if gm_store.ordering_open %}Pause orders{% else %}Open orders{% endif %}</span>
+          </button>
+        </form>
         {% if gm_store.show_sample_notice %}
           <span class="gm-badge gm-status-awaiting_call">Sample catalog active</span>
         {% endif %}

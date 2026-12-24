@@ -33,8 +33,12 @@ def _env_list(name: str, default: list[str] | None = None) -> list[str]:
     return [item.strip() for item in raw.split(',') if item.strip()]
 
 
-DJANGO_ENV = os.environ.get('DJANGO_ENV', 'development').strip().lower()
+DJANGO_ENV = os.environ.get('DJANGO_ENV', '').strip().lower()
+IS_RENDER = _env_bool('RENDER', default=False)
+if not DJANGO_ENV:
+    DJANGO_ENV = 'production' if IS_RENDER else 'development'
 IS_PRODUCTION = DJANGO_ENV == 'production'
+IS_LOCAL_DEV = DJANGO_ENV in ('development', 'dev', 'local') and not IS_RENDER
 
 DEBUG = _env_bool('DJANGO_DEBUG', default=not IS_PRODUCTION)
 if IS_PRODUCTION and DEBUG:
@@ -53,6 +57,10 @@ ALLOWED_HOSTS = _env_list(
 render_hostname = os.environ.get('RENDER_EXTERNAL_HOSTNAME', '').strip()
 if render_hostname and render_hostname not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(render_hostname)
+if IS_LOCAL_DEV:
+    for local_host in ('localhost', '127.0.0.1', 'testserver'):
+        if local_host not in ALLOWED_HOSTS:
+            ALLOWED_HOSTS.append(local_host)
 if IS_PRODUCTION and not ALLOWED_HOSTS:
     raise ImproperlyConfigured('DJANGO_ALLOWED_HOSTS must be configured in production.')
 
@@ -63,19 +71,29 @@ PUBLIC_SITE_URL = os.environ.get(
 
 CSRF_TRUSTED_ORIGINS = _env_list(
     'DJANGO_CSRF_TRUSTED_ORIGINS',
-    default=['https://getmangoo.vercel.app'] if IS_PRODUCTION else ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://127.0.0.1:8000', 'https://getmangoo.vercel.app'],
+    default=['https://getmangoo.vercel.app'] if IS_PRODUCTION else ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:8000', 'http://127.0.0.1:8000', 'https://getmangoo.vercel.app'],
 )
 if PUBLIC_SITE_URL and PUBLIC_SITE_URL not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append(PUBLIC_SITE_URL)
 render_external_url = os.environ.get('RENDER_EXTERNAL_URL', '').strip().rstrip('/')
 if render_external_url and render_external_url not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append(render_external_url)
+if IS_LOCAL_DEV:
+    for local_origin in ('http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:8000', 'http://127.0.0.1:8000'):
+        if local_origin not in CSRF_TRUSTED_ORIGINS:
+            CSRF_TRUSTED_ORIGINS.append(local_origin)
 
 # Separate-origin credentialed CORS (never allow wildcard "*" with credentials)
 CORS_ALLOWED_ORIGINS = _env_list(
     'DJANGO_CORS_ALLOWED_ORIGINS',
     default=['https://getmangoo.vercel.app'] if IS_PRODUCTION else ['http://localhost:5173', 'http://127.0.0.1:5173', 'https://getmangoo.vercel.app'],
 )
+if IS_LOCAL_DEV:
+    for local_cors in ('http://localhost:5173', 'http://127.0.0.1:5173'):
+        if local_cors not in CORS_ALLOWED_ORIGINS:
+            CORS_ALLOWED_ORIGINS.append(local_cors)
+if PUBLIC_SITE_URL and PUBLIC_SITE_URL not in CORS_ALLOWED_ORIGINS and PUBLIC_SITE_URL != '*':
+    CORS_ALLOWED_ORIGINS.append(PUBLIC_SITE_URL)
 if '*' in CORS_ALLOWED_ORIGINS:
     raise ImproperlyConfigured('Wildcard "*" is not permitted in DJANGO_CORS_ALLOWED_ORIGINS with credentials enabled.')
 CORS_ALLOW_CREDENTIALS = True
@@ -176,31 +194,45 @@ def _parse_database_url(url: str) -> dict:
         return {
             'ENGINE': 'django.db.backends.sqlite3',
             'NAME': db_name or str(BASE_DIR / 'db.sqlite3'),
+            'OPTIONS': {'timeout': 20},
         }
     raise ImproperlyConfigured(f'Unsupported DATABASE_URL scheme: {scheme}')
 
 
-DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
-if DATABASE_URL:
-    DATABASES = {'default': _parse_database_url(DATABASE_URL)}
-elif IS_PRODUCTION:
-    raise ImproperlyConfigured('DATABASE_URL (PostgreSQL) is required when DJANGO_ENV=production.')
-else:
-    DATABASES = {
-        'default': {
-            'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': BASE_DIR / 'db.sqlite3',
-            'OPTIONS': {'timeout': 20},
-        }
+def _sqlite_default_db() -> dict:
+    return {
+        'ENGINE': 'django.db.backends.sqlite3',
+        'NAME': BASE_DIR / 'db.sqlite3',
+        'OPTIONS': {'timeout': 20},
     }
+
+
+DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
+USE_REMOTE_DATABASE_IN_DEV = _env_bool('USE_REMOTE_DATABASE_IN_DEV', default=False)
+_database_scheme = urlparse(DATABASE_URL).scheme.lower() if DATABASE_URL else ''
+
+if IS_PRODUCTION:
+    if not DATABASE_URL:
+        raise ImproperlyConfigured('DATABASE_URL (PostgreSQL) is required when DJANGO_ENV=production.')
+    DATABASES = {'default': _parse_database_url(DATABASE_URL)}
+elif IS_LOCAL_DEV:
+    # Localhost uses SQLite by default even if production Postgres credentials exist in .env.
+    # Opt in explicitly with USE_REMOTE_DATABASE_IN_DEV=True to target DATABASE_URL locally.
+    if _database_scheme == 'sqlite':
+        DATABASES = {'default': _parse_database_url(DATABASE_URL)}
+    elif DATABASE_URL and USE_REMOTE_DATABASE_IN_DEV:
+        DATABASES = {'default': _parse_database_url(DATABASE_URL)}
+    else:
+        DATABASES = {'default': _sqlite_default_db()}
+elif DATABASE_URL:
+    DATABASES = {'default': _parse_database_url(DATABASE_URL)}
+else:
+    DATABASES = {'default': _sqlite_default_db()}
 
 AUTH_USER_MODEL = 'accounts.User'
 
 AUTH_PASSWORD_VALIDATORS = [
-    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
-    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator', 'OPTIONS': {'min_length': 8}},
-    {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
-    {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator', 'OPTIONS': {'min_length': 4}},
 ]
 
 PASSWORD_RESET_TIMEOUT = int(os.environ.get('PASSWORD_RESET_TIMEOUT', '3600'))  # 1 hour
@@ -285,7 +317,9 @@ AWS_ACCESS_KEY_ID = os.environ.get('AWS_ACCESS_KEY_ID', '').strip()
 AWS_SECRET_ACCESS_KEY = os.environ.get('AWS_SECRET_ACCESS_KEY', '').strip()
 AWS_REGION = os.environ.get('AWS_REGION', 'ap-southeast-1').strip()
 NEON_STORAGE_BUCKET = os.environ.get('NEON_STORAGE_BUCKET', 'assets').strip()
-USE_NEON_OBJECT_STORAGE = bool(AWS_ENDPOINT_URL_S3 and AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)
+USE_REMOTE_STORAGE_IN_DEV = _env_bool('USE_REMOTE_STORAGE_IN_DEV', default=False)
+_has_neon_storage_creds = bool(AWS_ENDPOINT_URL_S3 and AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)
+USE_NEON_OBJECT_STORAGE = _has_neon_storage_creds and (not IS_LOCAL_DEV or USE_REMOTE_STORAGE_IN_DEV)
 
 if USE_NEON_OBJECT_STORAGE:
     DEFAULT_FILE_STORAGE_CONFIG = {

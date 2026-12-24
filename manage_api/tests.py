@@ -199,3 +199,183 @@ class ManageConsoleAPITests(TestCase):
             HTTP_X_CSRFTOKEN=a_csrf,
         )
         self.assertEqual(m_client.get('/api/v1/manage/overview/').status_code, 403)
+
+    def test_admin_updates_store_and_adds_a_pack_and_delivery_pin_for_checkout(self):
+        client, csrf_token = _csrf_client()
+        client.force_login(self.admin)
+        headers = {'content_type': 'application/json', 'HTTP_X_CSRFTOKEN': csrf_token}
+
+        pack_payload = {
+            'variety': self.variety.pk,
+            'sku': 'MGMT-NEW-2KG',
+            'label': '2 kg box',
+            'weight_grams': '2000',
+            'price_inr': '275.50',
+            'available_stock': '4',
+        }
+        pack_url = '/api/v1/manage/catalog/packs/'
+        reply = client.post(pack_url, {**pack_payload, 'max_per_order': 0}, **headers)
+        self.assertEqual(reply.status_code, 400)
+        reply = client.post(pack_url, pack_payload, **headers)
+        self.assertEqual(reply.status_code, 201)
+        self.assertEqual(reply.json()['price_paise'], 27550)
+        pack_id = reply.json()['id']
+        self.assertEqual(client.post(pack_url, pack_payload, **headers).status_code, 400)
+
+        reply = client.post('/api/v1/manage/catalog/pincodes/', {
+            'pincode': '517131',
+            'city': 'Chittoor',
+            'state': 'Andhra Pradesh',
+            'delivery_fee_inr': '50',
+        }, **headers)
+        self.assertEqual(reply.status_code, 201)
+        self.assertEqual(reply.json()['delivery_fee_paise'], 5000)
+
+        settings_payload = {
+            'ordering_open': True,
+            'show_sample_notice': False,
+            'public_site_url': 'https://getmangoo.vercel.app',
+            'support_phone': '+919876543210',
+            'support_email': 'support@example.com',
+            'instagram_url': 'https://www.instagram.com/example/',
+        }
+        settings_url = '/api/v1/manage/settings/'
+        self.assertEqual(client.patch(settings_url, {'ordering_open': False}, **headers).status_code, 200)
+        quote_payload = {'items': [{'pack_id': pack_id, 'quantity': 1}], 'pincode': '517131'}
+        quote_url = '/api/v1/checkout/quote/'
+        reply = client.post(quote_url, quote_payload, **headers)
+        self.assertEqual(reply.status_code, 409)
+        self.assertEqual(reply.json()['code'], 'ordering_closed')
+
+        reply = client.patch(settings_url, settings_payload, **headers)
+        self.assertEqual(reply.status_code, 200)
+        public = client.get('/api/v1/catalog/settings/')
+        self.assertIn('no-store', public.headers['Cache-Control'])
+        for key, value in settings_payload.items():
+            self.assertEqual(public.json()[key], value)
+
+        reply = client.post(quote_url, quote_payload, **headers)
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual(reply.json()['estimated_total_paise'], 32550)
+        reply = client.post(quote_url, {**quote_payload, 'pincode': '999999'}, **headers)
+        self.assertEqual(reply.status_code, 400)
+        self.assertEqual(reply.json()['code'], 'unserviceable_pincode')
+
+    def test_store_defaults_open_and_manager_or_admin_can_toggle_order_sessions(self):
+        # Fresh StoreSettings rows default to ordering_open=True
+        StoreSettings.objects.all().delete()
+        fresh = StoreSettings.get_solo()
+        self.assertTrue(fresh.ordering_open)
+
+        # Create a manager with no catalog/settings permissions
+        manager = User.objects.create_user(
+            email='toggle.mgr@example.com',
+            password='ManagerPassword!456',
+            full_name='Toggle Manager',
+            role=UserRole.MANAGER,
+            is_staff=True,
+        )
+        self.assertTrue(manager.get_effective_permissions()['can_toggle_ordering'])
+        self.assertFalse(manager.get_effective_permissions()['can_manage_store_settings'])
+        self.assertFalse(self.customer.get_effective_permissions()['can_toggle_ordering'])
+
+        toggle_url = '/api/v1/manage/ordering-status/'
+        quote_url = '/api/v1/checkout/quote/'
+        quote_payload = {'items': [{'pack_id': self.pack.id, 'quantity': 1}], 'pincode': '500001'}
+
+        # Anonymous and customer cannot view or toggle ordering status
+        anon = Client()
+        self.assertEqual(anon.get(toggle_url).status_code, 403)
+        c_client, c_csrf = _csrf_client()
+        c_client.force_login(self.customer)
+        self.assertEqual(c_client.get(toggle_url).status_code, 403)
+        self.assertEqual(
+            c_client.patch(
+                toggle_url,
+                {'ordering_open': False},
+                content_type='application/json',
+                HTTP_X_CSRFTOKEN=c_csrf,
+            ).status_code,
+            403,
+        )
+
+        # Manager pauses ordering via dedicated switch endpoint (while /settings/ stays 403)
+        m_client, m_csrf = _csrf_client()
+        m_client.force_login(manager)
+        self.assertEqual(m_client.get('/api/v1/manage/settings/').status_code, 403)
+        paused = m_client.patch(
+            toggle_url,
+            {'ordering_open': False, 'harvest_status_note': 'Picking next batch.'},
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=m_csrf,
+        )
+        self.assertEqual(paused.status_code, 200)
+        self.assertFalse(paused.json()['ordering_open'])
+        self.assertEqual(paused.json()['harvest_status_note'], 'Picking next batch.')
+
+        # While paused, checkout quote is blocked with clear paused message
+        blocked = c_client.post(
+            quote_url,
+            quote_payload,
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=c_csrf,
+        )
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(blocked.json()['code'], 'ordering_closed')
+        self.assertIn('Orders are currently paused.', blocked.json()['detail'])
+        self.assertIn('Picking next batch.', blocked.json()['detail'])
+
+        # Manager switches ordering back ON -> customer can quote and place order into DB
+        reopened = m_client.patch(
+            toggle_url,
+            {'ordering_open': True},
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=m_csrf,
+        )
+        self.assertEqual(reopened.status_code, 200)
+        self.assertTrue(reopened.json()['ordering_open'])
+
+        quote_res = c_client.post(
+            quote_url,
+            quote_payload,
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=c_csrf,
+        )
+        self.assertEqual(quote_res.status_code, 200)
+        order_res = c_client.post(
+            '/api/v1/checkout/orders/',
+            {
+                'idempotency_key': 'after-reopen-1',
+                'quote_token': quote_res.json()['quote_token'],
+                'items': quote_payload['items'],
+                'delivery': {
+                    'recipient_name': 'Customer One',
+                    'phone': '+919876543210',
+                    'address_line1': '10 Farm Road',
+                    'locality': 'Abids',
+                    'landmark': '',
+                    'city': 'Hyderabad',
+                    'state': 'Telangana',
+                    'pincode': '500001',
+                    'delivery_note': '',
+                },
+            },
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=c_csrf,
+        )
+        self.assertEqual(order_res.status_code, 201)
+
+        # Django Admin desk toggle works for both Manager and Admin (CSRF enforced)
+        desk_res = m_client.post('/admin/toggle-ordering/', {'ordering_open': 'false'}, HTTP_X_CSRFTOKEN=m_csrf)
+        self.assertEqual(desk_res.status_code, 302)
+        fresh.refresh_from_db()
+        self.assertFalse(fresh.ordering_open)
+
+        a_client, a_csrf = _csrf_client()
+        a_client.force_login(self.admin)
+        dash = a_client.get('/admin/')
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, 'Open orders')
+        a_client.post('/admin/toggle-ordering/', {'ordering_open': 'true'}, HTTP_X_CSRFTOKEN=a_csrf)
+        fresh.refresh_from_db()
+        self.assertTrue(fresh.ordering_open)

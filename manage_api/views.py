@@ -39,6 +39,7 @@ from .serializers import (
     ManagePincodeSerializer,
     ManageStoreSettingsSerializer,
     ManageVarietySerializer,
+    OrderingStatusSerializer,
     StaffOrderDetailSerializer,
     StaffOrderSummarySerializer,
     TeamUserSerializer,
@@ -127,6 +128,7 @@ class ManageOverviewView(APIView):
 
         return Response({
             'ordering_open': store.ordering_open,
+            'harvest_status_note': store.harvest_status_note,
             'show_sample_notice': store.show_sample_notice,
             'counts': counts,
             'pending_cod_paise': pending_paise,
@@ -386,8 +388,6 @@ class ManagePackCreateView(APIView):
         label = (request.data.get('label') or '').strip()
         if not sku or not label:
             return Response({'detail': 'SKU and pack label are required.'}, status=status.HTTP_400_BAD_REQUEST)
-        if Pack.objects.filter(sku=sku).exists():
-            return Response({'detail': f'SKU "{sku}" already exists.'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             weight_grams = int(request.data.get('weight_grams') or 0)
             price_paise = rupees_to_paise(request.data.get('price_inr') or 0)
@@ -398,19 +398,27 @@ class ManagePackCreateView(APIView):
             return Response({'detail': 'Enter valid numeric weight, price, and stock.'}, status=status.HTTP_400_BAD_REQUEST)
         if weight_grams <= 0 or price_paise <= 0 or available_stock < 0:
             return Response({'detail': 'Weight and price must be positive; stock cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
+        if max_per_order is not None and max_per_order <= 0:
+            return Response({'detail': 'Max per order must be positive or blank.'}, status=status.HTTP_400_BAD_REQUEST)
+        if len(sku) > 64 or len(label) > 80:
+            return Response({'detail': 'Use up to 64 characters for the SKU and 80 for the label.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        pack = Pack.objects.create(
-            variety=variety,
+        pack, created = Pack.objects.get_or_create(
             sku=sku,
-            label=label,
-            weight_grams=weight_grams,
-            price_paise=price_paise,
-            available_stock=available_stock,
-            max_per_order=max_per_order,
-            fruit_count_note=(request.data.get('fruit_count_note') or '').strip(),
-            is_active=bool(request.data.get('is_active', True)),
-            is_sample=False,
+            defaults={
+                'variety': variety,
+                'label': label,
+                'weight_grams': weight_grams,
+                'price_paise': price_paise,
+                'available_stock': available_stock,
+                'max_per_order': max_per_order,
+                'fruit_count_note': (request.data.get('fruit_count_note') or '').strip(),
+                'is_active': bool(request.data.get('is_active', True)),
+                'is_sample': False,
+            },
         )
+        if not created:
+            return Response({'detail': f'SKU "{sku}" already exists.'}, status=status.HTTP_400_BAD_REQUEST)
         return Response(ManagePackSerializer(pack).data, status=status.HTTP_201_CREATED)
 
 
@@ -492,6 +500,24 @@ class ManagePincodeUpdateView(APIView):
         pin = get_object_or_404(ServiceablePincode, pk=pk)
         pin.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@method_decorator(never_cache, name='dispatch')
+class ManageOrderingStatusView(APIView):
+    """Allow both Managers and Admins to open or pause customer order sessions."""
+    permission_classes = [IsConsoleStaff]
+
+    def get(self, request):
+        store = StoreSettings.get_solo()
+        return Response(OrderingStatusSerializer(store).data)
+
+    @method_decorator(csrf_protect)
+    def patch(self, request):
+        store = StoreSettings.get_solo()
+        serializer = OrderingStatusSerializer(store, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(OrderingStatusSerializer(store).data)
 
 
 @method_decorator(never_cache, name='dispatch')
