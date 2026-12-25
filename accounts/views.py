@@ -1,7 +1,7 @@
 import logging
 
 from django.conf import settings
-from django.contrib.auth import login, logout
+from django.contrib.auth import login, logout, update_session_auth_hash
 from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
@@ -23,6 +23,7 @@ from core.validators import normalize_email_address
 from .models import Address, User, UserRole
 from .serializers import (
     AddressSerializer,
+    ChangePasswordSerializer,
     GoogleLoginSerializer,
     LoginSerializer,
     PasswordResetConfirmSerializer,
@@ -263,11 +264,53 @@ class PasswordResetRequestView(APIView):
                     recipient_list=[user.email],
                     fail_silently=False,
                 )
+                if getattr(settings, 'IS_LOCAL_DEV', False) and getattr(settings, 'EMAIL_MODE', '') in ('file', 'console'):
+                    logger.info('LOCAL DEV password reset link (EMAIL_MODE=%s): %s', settings.EMAIL_MODE, reset_url)
             except Exception:
                 logger.exception('Failed to dispatch password reset email')
 
         return Response({
             'detail': 'If an account exists for that email address, we have sent a password reset link.'
+        })
+
+
+@method_decorator(never_cache, name='dispatch')
+@method_decorator(csrf_protect, name='dispatch')
+class ChangePasswordView(APIView):
+    """Change password for authenticated users who already have a local password."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        enforce_rate_limit(
+            request,
+            scope='auth_change_password',
+            limit=15,
+            window_seconds=3600,
+            extra_key=str(request.user.pk),
+        )
+        if not request.user.has_usable_password():
+            return Response(
+                {
+                    'code': 'password_not_set',
+                    'detail': (
+                        'Your account uses Google sign-in and does not have a password yet. '
+                        'Click "Send password link to email" to set a password via email.'
+                    ),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = ChangePasswordSerializer(data=request.data, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        request.user.set_password(serializer.validated_data['new_password'])
+        request.user.save(update_fields=['password', 'updated_at'])
+        # Keep the current session logged in after changing the password
+        update_session_auth_hash(request, request.user)
+        rotate_token(request)
+        return Response({
+            'detail': 'Your password has been updated.',
+            'user': UserSerializer(request.user).data,
+            'csrfToken': get_token(request),
         })
 
 

@@ -319,3 +319,100 @@ class GoogleSignInTests(TestCase):
             )
             self.assertEqual(disabled.status_code, 403)
             self.assertEqual(disabled.json()['code'], 'account_disabled')
+
+
+@override_settings(RATE_LIMIT_ENABLED=False)
+class PasswordChangeAndMailerTests(TestCase):
+    def setUp(self):
+        self.client = Client(enforce_csrf_checks=True)
+        self.csrf = self.client.get('/api/v1/auth/csrf/').json()['csrfToken']
+
+    def test_django_61_mailers_file_backend_initializes_and_writes_email(self):
+        import tempfile
+        from pathlib import Path
+        from django.core.mail import get_connection, send_mail
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with override_settings(
+                MAILERS={
+                    'default': {
+                        'BACKEND': 'django.core.mail.backends.filebased.EmailBackend',
+                        'OPTIONS': {'file_path': tmpdir},
+                    }
+                }
+            ):
+                conn = get_connection()
+                self.assertEqual(conn.__class__.__name__, 'EmailBackend')
+                sent = send_mail(
+                    subject='Test Reset',
+                    message='Reset link test',
+                    from_email='Get Mango <no-reply@example.invalid>',
+                    recipient_list=['buyer@example.com'],
+                    fail_silently=False,
+                )
+                self.assertEqual(sent, 1)
+                self.assertEqual(len(list(Path(tmpdir).iterdir())), 1)
+
+    def test_real_settings_default_mailer_is_valid(self):
+        from django.core.mail import get_connection
+        conn = get_connection()
+        self.assertIsNotNone(conn)
+
+    def test_email_password_user_can_change_password_and_stays_signed_in(self):
+        user = User.objects.create_user(email='local@example.com', password='1234', full_name='Local User')
+        login_res = self.client.post(
+            '/api/v1/auth/login/',
+            data={'email': 'local@example.com', 'password': '1234'},
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=self.csrf,
+        )
+        self.assertEqual(login_res.status_code, 200)
+        self.assertTrue(login_res.json()['user']['has_usable_password'])
+        self.csrf = login_res.json()['csrfToken']
+
+        # Wrong current password rejected
+        wrong = self.client.post(
+            '/api/v1/auth/change-password/',
+            data={'old_password': 'wrong', 'new_password': '5678', 'new_password_confirm': '5678'},
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=self.csrf,
+        )
+        self.assertEqual(wrong.status_code, 400)
+
+        # Too short (<4) rejected
+        short = self.client.post(
+            '/api/v1/auth/change-password/',
+            data={'old_password': '1234', 'new_password': '12', 'new_password_confirm': '12'},
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=self.csrf,
+        )
+        self.assertEqual(short.status_code, 400)
+
+        # Valid change succeeds and preserves session
+        ok = self.client.post(
+            '/api/v1/auth/change-password/',
+            data={'old_password': '1234', 'new_password': '5678', 'new_password_confirm': '5678'},
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=self.csrf,
+        )
+        self.assertEqual(ok.status_code, 200)
+        user.refresh_from_db()
+        self.assertTrue(user.check_password('5678'))
+        # Still authenticated on /auth/me/
+        self.assertEqual(self.client.get('/api/v1/auth/me/').status_code, 200)
+
+    def test_google_only_user_is_directed_to_email_link(self):
+        google_user = User.objects.create_user(email='guser@gmail.com', password=None, full_name='Google User')
+        self.client.force_login(google_user)
+        self.csrf = self.client.get('/api/v1/auth/csrf/').json()['csrfToken']
+        me = self.client.get('/api/v1/auth/me/')
+        self.assertFalse(me.json()['user']['has_usable_password'])
+
+        res = self.client.post(
+            '/api/v1/auth/change-password/',
+            data={'old_password': 'any', 'new_password': '5678', 'new_password_confirm': '5678'},
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=self.csrf,
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.json()['code'], 'password_not_set')

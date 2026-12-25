@@ -395,13 +395,15 @@ if EMAIL_MODE == 'smtp':
     MAILERS = {
         'default': {
             'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
-            'HOST': email_host,
-            'PORT': int(os.environ.get('EMAIL_PORT', '587')),
-            'USER': os.environ.get('EMAIL_HOST_USER', ''),
-            'PASSWORD': os.environ.get('EMAIL_HOST_PASSWORD', ''),
-            'USE_TLS': _env_bool('EMAIL_USE_TLS', default=True),
-            'USE_SSL': _env_bool('EMAIL_USE_SSL', default=False),
-            'TIMEOUT': 15,
+            'OPTIONS': {
+                'host': email_host,
+                'port': int(os.environ.get('EMAIL_PORT', '587')),
+                'username': os.environ.get('EMAIL_HOST_USER', ''),
+                'password': os.environ.get('EMAIL_HOST_PASSWORD', ''),
+                'use_tls': _env_bool('EMAIL_USE_TLS', default=True),
+                'use_ssl': _env_bool('EMAIL_USE_SSL', default=False),
+                'timeout': 15,
+            },
         }
     }
 elif EMAIL_MODE == 'file':
@@ -413,7 +415,9 @@ elif EMAIL_MODE == 'file':
     MAILERS = {
         'default': {
             'BACKEND': 'django.core.mail.backends.filebased.EmailBackend',
-            'LOCATION': str(target_path),
+            'OPTIONS': {
+                'file_path': str(target_path),
+            },
         }
     }
 elif EMAIL_MODE == 'console':
