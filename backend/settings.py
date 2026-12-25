@@ -237,6 +237,9 @@ AUTH_PASSWORD_VALIDATORS = [
 
 PASSWORD_RESET_TIMEOUT = int(os.environ.get('PASSWORD_RESET_TIMEOUT', '3600'))  # 1 hour
 
+# Google Identity Services (Sign in with Google) — public OAuth 2.0 Web Client ID
+GOOGLE_OAUTH_CLIENT_ID = os.environ.get('GOOGLE_OAUTH_CLIENT_ID', '').strip()
+
 
 # Cache (used for rate limiting)
 CACHE_BACKEND = os.environ.get('CACHE_BACKEND', 'database' if IS_PRODUCTION else 'locmem').strip().lower()

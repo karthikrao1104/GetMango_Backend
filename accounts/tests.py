@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
@@ -189,3 +191,131 @@ class AdminCreateManagerTests(TestCase):
         self.client.post(toggle_owner, {'role': 'owner'})
         self.owner.refresh_from_db()
         self.assertTrue(self.owner.is_active)
+
+
+@override_settings(RATE_LIMIT_ENABLED=False)
+class GoogleSignInTests(TestCase):
+    def setUp(self):
+        self.client = Client(enforce_csrf_checks=True)
+        self.csrf = self.client.get('/api/v1/auth/csrf/').json()['csrfToken']
+
+    @override_settings(GOOGLE_OAUTH_CLIENT_ID='')
+    def test_google_config_disabled_when_client_id_missing(self):
+        cfg = self.client.get('/api/v1/auth/google/')
+        self.assertEqual(cfg.status_code, 200)
+        self.assertFalse(cfg.json()['enabled'])
+        res = self.client.post(
+            '/api/v1/auth/google/',
+            data={'credential': 'fake-token'},
+            content_type='application/json',
+            HTTP_X_CSRFTOKEN=self.csrf,
+        )
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(res.json()['code'], 'google_not_configured')
+
+    @override_settings(GOOGLE_OAUTH_CLIENT_ID='test-client-id.apps.googleusercontent.com')
+    def test_google_login_creates_customer_blocks_unverified_and_blocks_staff(self):
+        cfg = self.client.get('/api/v1/auth/google/')
+        self.assertEqual(cfg.status_code, 200)
+        self.assertTrue(cfg.json()['enabled'])
+        self.assertEqual(cfg.json()['client_id'], 'test-client-id.apps.googleusercontent.com')
+
+        # 1. Unverified email rejected
+        with patch('accounts.views.google_id_token.verify_oauth2_token') as mock_verify:
+            mock_verify.return_value = {
+                'iss': 'https://accounts.google.com',
+                'email': 'buyer@gmail.com',
+                'email_verified': False,
+                'name': 'Gmail Buyer',
+            }
+            bad = self.client.post(
+                '/api/v1/auth/google/',
+                data={'credential': 'valid-unverified'},
+                content_type='application/json',
+                HTTP_X_CSRFTOKEN=self.csrf,
+            )
+            self.assertEqual(bad.status_code, 400)
+            self.assertEqual(bad.json()['code'], 'email_not_verified')
+
+        # 2. First-time verified Gmail creates CUSTOMER with unusable password and logs them in
+        with patch('accounts.views.google_id_token.verify_oauth2_token') as mock_verify:
+            mock_verify.return_value = {
+                'iss': 'https://accounts.google.com',
+                'email': '  Buyer@Gmail.com ',
+                'email_verified': True,
+                'name': 'Gmail Buyer',
+            }
+            ok = self.client.post(
+                '/api/v1/auth/google/',
+                data={'credential': 'valid-verified'},
+                content_type='application/json',
+                HTTP_X_CSRFTOKEN=self.csrf,
+            )
+            self.assertEqual(ok.status_code, 201)
+            self.assertTrue(ok.json()['created'])
+            self.assertEqual(ok.json()['user']['email'], 'buyer@gmail.com')
+            self.assertEqual(ok.json()['user']['role'], 'CUSTOMER')
+            created_user = User.objects.get(email='buyer@gmail.com')
+            self.assertFalse(created_user.has_usable_password())
+            self.assertFalse(created_user.is_staff)
+            self.assertFalse(created_user.is_superuser)
+            self.csrf = ok.json()['csrfToken']
+
+        # 3. Repeat sign-in logs into existing CUSTOMER account (200, created=False)
+        with patch('accounts.views.google_id_token.verify_oauth2_token') as mock_verify:
+            mock_verify.return_value = {
+                'iss': 'accounts.google.com',
+                'email': 'buyer@gmail.com',
+                'email_verified': True,
+                'name': 'Gmail Buyer',
+            }
+            again = self.client.post(
+                '/api/v1/auth/google/',
+                data={'credential': 'valid-again'},
+                content_type='application/json',
+                HTTP_X_CSRFTOKEN=self.csrf,
+            )
+            self.assertEqual(again.status_code, 200)
+            self.assertFalse(again.json()['created'])
+            self.csrf = again.json()['csrfToken']
+
+        # 4. Admin / Manager account cannot bypass password login via Google
+        User.objects.create_superuser(
+            email='boss@gmail.com',
+            password='BossPassword!123',
+            full_name='Farm Boss',
+        )
+        with patch('accounts.views.google_id_token.verify_oauth2_token') as mock_verify:
+            mock_verify.return_value = {
+                'iss': 'https://accounts.google.com',
+                'email': 'boss@gmail.com',
+                'email_verified': True,
+                'name': 'Farm Boss',
+            }
+            blocked = self.client.post(
+                '/api/v1/auth/google/',
+                data={'credential': 'valid-boss'},
+                content_type='application/json',
+                HTTP_X_CSRFTOKEN=self.csrf,
+            )
+            self.assertEqual(blocked.status_code, 403)
+            self.assertEqual(blocked.json()['code'], 'staff_password_required')
+
+        # 5. Disabled customer blocked
+        created_user.is_active = False
+        created_user.save(update_fields=['is_active'])
+        with patch('accounts.views.google_id_token.verify_oauth2_token') as mock_verify:
+            mock_verify.return_value = {
+                'iss': 'https://accounts.google.com',
+                'email': 'buyer@gmail.com',
+                'email_verified': True,
+                'name': 'Gmail Buyer',
+            }
+            disabled = self.client.post(
+                '/api/v1/auth/google/',
+                data={'credential': 'valid-disabled'},
+                content_type='application/json',
+                HTTP_X_CSRFTOKEN=self.csrf,
+            )
+            self.assertEqual(disabled.status_code, 403)
+            self.assertEqual(disabled.json()['code'], 'account_disabled')

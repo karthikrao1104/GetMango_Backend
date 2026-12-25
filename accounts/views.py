@@ -4,22 +4,26 @@ from django.conf import settings
 from django.contrib.auth import login, logout
 from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.middleware.csrf import get_token, rotate_token
 from django.utils.decorators import method_decorator
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token as google_id_token
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.ratelimit import enforce_rate_limit
+from core.validators import normalize_email_address
 
-from .models import Address, User
+from .models import Address, User, UserRole
 from .serializers import (
     AddressSerializer,
+    GoogleLoginSerializer,
     LoginSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
@@ -72,6 +76,126 @@ class LoginView(APIView):
         login(request, user)
         rotate_token(request)
         return Response({'user': UserSerializer(user).data, 'csrfToken': get_token(request)})
+
+
+@method_decorator(never_cache, name='dispatch')
+class GoogleLoginView(APIView):
+    """Sign in or register customers using a Google Identity Services ID token."""
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        client_id = (getattr(settings, 'GOOGLE_OAUTH_CLIENT_ID', '') or '').strip()
+        return Response({
+            'enabled': bool(client_id),
+            'client_id': client_id,
+        })
+
+    @method_decorator(csrf_protect)
+    def post(self, request):
+        enforce_rate_limit(request, scope='auth_google', limit=20, window_seconds=900)
+        client_id = (getattr(settings, 'GOOGLE_OAUTH_CLIENT_ID', '') or '').strip()
+        if not client_id:
+            return Response(
+                {
+                    'code': 'google_not_configured',
+                    'detail': 'Google sign-in is not configured yet. Set GOOGLE_OAUTH_CLIENT_ID on the backend.',
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        serializer = GoogleLoginSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        credential = serializer.validated_data['credential']
+
+        try:
+            id_info = google_id_token.verify_oauth2_token(
+                credential,
+                google_requests.Request(),
+                client_id,
+            )
+        except Exception:
+            return Response(
+                {
+                    'code': 'invalid_google_token',
+                    'detail': 'Google sign-in could not be verified. Please try again.',
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        issuer = id_info.get('iss', '')
+        if issuer not in ('accounts.google.com', 'https://accounts.google.com'):
+            return Response(
+                {
+                    'code': 'invalid_google_issuer',
+                    'detail': 'Invalid Google sign-in token issuer.',
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if id_info.get('email_verified') is not True:
+            return Response(
+                {
+                    'code': 'email_not_verified',
+                    'detail': 'Please use a verified Google account email.',
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        email = normalize_email_address(id_info.get('email') or '')
+        if not email:
+            return Response(
+                {
+                    'code': 'missing_email',
+                    'detail': 'Google did not provide an email address for this account.',
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        display_name = (id_info.get('name') or '').strip()[:150] or email.split('@')[0][:150]
+        created = False
+        user = User.objects.filter(email=email).first()
+        if user is None:
+            try:
+                user = User.objects.create_user(
+                    email=email,
+                    password=None,
+                    full_name=display_name,
+                    role=UserRole.CUSTOMER,
+                    is_staff=False,
+                    is_superuser=False,
+                )
+                created = True
+            except IntegrityError:
+                user = User.objects.get(email=email)
+
+        if not user.is_active:
+            return Response(
+                {
+                    'code': 'account_disabled',
+                    'detail': 'This account has been disabled. Please contact support.',
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if user.is_staff or user.is_superuser:
+            return Response(
+                {
+                    'code': 'staff_password_required',
+                    'detail': 'Admin and manager accounts must sign in using email and password.',
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        login(request, user, backend='django.contrib.auth.backends.ModelBackend')
+        rotate_token(request)
+        return Response(
+            {
+                'user': UserSerializer(user).data,
+                'csrfToken': get_token(request),
+                'created': created,
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
 
 
 @method_decorator(never_cache, name='dispatch')

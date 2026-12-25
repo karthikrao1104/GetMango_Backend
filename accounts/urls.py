@@ -6,6 +6,7 @@ urlpatterns = [
     path('auth/csrf/', views.CSRFInitView.as_view(), name='auth-csrf'),
     path('auth/register/', views.RegisterView.as_view(), name='auth-register'),
     path('auth/login/', views.LoginView.as_view(), name='auth-login'),
+    path('auth/google/', views.GoogleLoginView.as_view(), name='auth-google'),
     path('auth/logout/', views.LogoutView.as_view(), name='auth-logout'),
     path('auth/me/', views.MeView.as_view(), name='auth-me'),
     path('auth/password-reset/', views.PasswordResetRequestView.as_view(), name='auth-password-reset'),
