@@ -1,7 +1,7 @@
 import json
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, ProtectedError, Q, Sum
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -20,7 +20,7 @@ from accounts.models import User, UserRole
 from catalog.models import MangoVariety, Pack, ServiceablePincode, StoreSettings
 from core.money import format_inr, rupees_to_paise
 from core.validators import validate_image_upload
-from orders.models import CODStatus, Order, OrderStatus
+from orders.models import CODStatus, Order, OrderItem, OrderStatus
 from orders.services import (
     OrderServiceError,
     add_staff_note,
@@ -461,6 +461,36 @@ class ManageVarietyUpdateView(APIView):
         variety.save()
         return Response(ManageVarietySerializer(variety).data)
 
+    def delete(self, request, pk):
+        variety = get_object_or_404(MangoVariety, pk=pk)
+        if OrderItem.objects.filter(pack__variety=variety).exists():
+            return Response(
+                {
+                    'code': 'linked_to_orders',
+                    'detail': (
+                        f'"{variety.name}" has packs linked to past orders and cannot be permanently deleted. '
+                        'Use Hide instead to remove it from the customer storefront.'
+                    ),
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        try:
+            with transaction.atomic():
+                variety.packs.all().delete()
+                variety.delete()
+        except ProtectedError:
+            return Response(
+                {
+                    'code': 'linked_to_orders',
+                    'detail': (
+                        f'"{variety.name}" is linked to past orders and cannot be permanently deleted. '
+                        'Use Hide instead to remove it from the customer storefront.'
+                    ),
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 @method_decorator(never_cache, name='dispatch')
 @method_decorator(csrf_protect, name='dispatch')
@@ -532,6 +562,34 @@ class ManagePackUpdateView(APIView):
                 pack.__setattr__(bool_field, bool(request.data.get(bool_field)))
         pack.save()
         return Response(ManagePackSerializer(pack).data)
+
+    def delete(self, request, pk):
+        pack = get_object_or_404(Pack, pk=pk)
+        if OrderItem.objects.filter(pack=pack).exists():
+            return Response(
+                {
+                    'code': 'linked_to_orders',
+                    'detail': (
+                        f'Pack "{pack.sku}" is linked to past orders and cannot be permanently deleted. '
+                        'Use Hide instead to remove it from the customer storefront.'
+                    ),
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        try:
+            pack.delete()
+        except ProtectedError:
+            return Response(
+                {
+                    'code': 'linked_to_orders',
+                    'detail': (
+                        f'Pack "{pack.sku}" is linked to past orders and cannot be permanently deleted. '
+                        'Use Hide instead to remove it from the customer storefront.'
+                    ),
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 @method_decorator(never_cache, name='dispatch')

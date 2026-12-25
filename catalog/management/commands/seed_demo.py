@@ -96,7 +96,7 @@ class Command(BaseCommand):
                 'ripening_notes': 'Keep in a ventilated dry spot at room temperature until softly fragrant.',
                 'season': 'Sample harvest label (update in Admin)',
                 'sample_image_path': '/images/banganapalli.jpg',
-                'image_alt': 'Sample illustration of Banganapalli golden mangoes in a paper-lined crate',
+                'image_alt': 'Fresh Banganapalli golden mangoes in a woven bamboo basket',
                 'display_order': 1,
                 'packs': [
                     {'sku': 'SAMPLE-BGP-2KG', 'label': '2 kg box', 'weight_grams': 2000, 'price_paise': 28000, 'available_stock': 15, 'max_per_order': 10, 'display_order': 1},
@@ -115,7 +115,7 @@ class Command(BaseCommand):
                 'ripening_notes': 'Store away from direct sunlight; use firmer fruit for slices or chutneys.',
                 'season': 'Sample harvest label (update in Admin)',
                 'sample_image_path': '/images/totapuri.jpg',
-                'image_alt': 'Sample illustration of elongated Totapuri mangoes in a wooden harvest box',
+                'image_alt': 'Fresh beak-shaped Totapuri mangoes packed in a harvest crate',
                 'display_order': 2,
                 'packs': [
                     {'sku': 'SAMPLE-TTP-2KG', 'label': '2 kg box', 'weight_grams': 2000, 'price_paise': 22000, 'available_stock': 18, 'max_per_order': 10, 'display_order': 1},
@@ -134,7 +134,7 @@ class Command(BaseCommand):
                 'ripening_notes': 'Unpack on arrival and let fruit breathe on dry paper or straw.',
                 'season': 'Sample harvest label (update in Admin)',
                 'sample_image_path': '/images/neelam.jpg',
-                'image_alt': 'Sample illustration of plump Neelam mangoes in a cream-lined wooden box',
+                'image_alt': 'Heap of ripe golden Neelam mangoes at harvest',
                 'display_order': 3,
                 'packs': [
                     {'sku': 'SAMPLE-NLM-2KG', 'label': '2 kg box', 'weight_grams': 2000, 'price_paise': 26000, 'available_stock': 14, 'max_per_order': 10, 'display_order': 1},

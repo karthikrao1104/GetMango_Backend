@@ -455,3 +455,48 @@ class ManageConsoleAPITests(TestCase):
         self.assertEqual(public.status_code, 200)
         self.assertTrue(public.json()['in_stock'])
         self.assertEqual(public.json()['total_available_packs'], 18)
+
+    def test_hide_restore_and_safe_delete_for_varieties_and_packs(self):
+        manager = User.objects.create_user(
+            email='cat.mgr@example.com',
+            password='ManagerPassword!456',
+            full_name='Catalog Manager',
+            role=UserRole.MANAGER,
+            is_staff=True,
+            can_manage_catalog=True,
+        )
+        client, csrf = _csrf_client()
+        client.force_login(manager)
+        headers = {'content_type': 'application/json', 'HTTP_X_CSRFTOKEN': csrf}
+
+        # 1. Existing variety/pack linked to an order cannot be deleted (409 -> use Hide)
+        del_linked_v = client.delete(f'/api/v1/manage/catalog/varieties/{self.variety.pk}/', HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(del_linked_v.status_code, 409)
+        self.assertEqual(del_linked_v.json()['code'], 'linked_to_orders')
+        del_linked_p = client.delete(f'/api/v1/manage/catalog/packs/{self.pack.pk}/', HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(del_linked_p.status_code, 409)
+
+        # 2. Hiding variety removes it from customer storefront; restoring brings it back
+        hide_v = client.patch(f'/api/v1/manage/catalog/varieties/{self.variety.pk}/', {'is_archived': True}, **headers)
+        self.assertEqual(hide_v.status_code, 200)
+        self.assertEqual(client.get(f'/api/v1/catalog/varieties/{self.variety.slug}/').status_code, 404)
+        self.assertEqual(client.get('/api/v1/catalog/varieties/').json()['count'], 0)
+
+        show_v = client.patch(f'/api/v1/manage/catalog/varieties/{self.variety.pk}/', {'is_archived': False}, **headers)
+        self.assertEqual(show_v.status_code, 200)
+        self.assertEqual(client.get(f'/api/v1/catalog/varieties/{self.variety.slug}/').status_code, 200)
+
+        # 3. Unreferenced pack & variety can be permanently deleted (204)
+        temp_v = MangoVariety.objects.create(slug='temp-mango', name='Temp Mango', description='Delete me')
+        temp_p = Pack.objects.create(
+            sku='TMP-1KG',
+            variety=temp_v,
+            label='1 kg box',
+            weight_grams=1000,
+            price_paise=15000,
+            available_stock=2,
+        )
+        self.assertEqual(client.delete(f'/api/v1/manage/catalog/packs/{temp_p.pk}/', HTTP_X_CSRFTOKEN=csrf).status_code, 204)
+        self.assertFalse(Pack.objects.filter(pk=temp_p.pk).exists())
+        self.assertEqual(client.delete(f'/api/v1/manage/catalog/varieties/{temp_v.pk}/', HTTP_X_CSRFTOKEN=csrf).status_code, 204)
+        self.assertFalse(MangoVariety.objects.filter(pk=temp_v.pk).exists())
